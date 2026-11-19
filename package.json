@@ -1,0 +1,76 @@
+{
+  "name": "atlas-workbench",
+  "version": "1.0.0",
+  "private": true,
+  "package_version": 2,
+  "editor": ">=3.8.7",
+  "description": "i18n:atlas-workbench.description",
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node test/atlas.test.cjs"
+  },
+  "dependencies": {
+    "@jeansoft/cocos-atlas-tool": "0.2.6",
+    "free-tex-packer-core": "0.3.9",
+    "maxrects-packer": "2.7.3",
+    "pngjs": "7.0.0",
+    "plist": "5.0.0",
+    "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "@cocos/creator-types": "3.8.7",
+    "@types/node": "18.19.130",
+    "@types/pngjs": "6.0.5",
+    "typescript": "5.9.3"
+  },
+  "panels": {
+    "drag": {
+      "title": "i18n:atlas-workbench.dragTitle",
+      "type": "dockable",
+      "main": "./dist/panel/drag.js",
+      "size": { "min-width": 300, "min-height": 260 }
+    },
+    "create": {
+      "title": "i18n:atlas-workbench.create",
+      "type": "dockable",
+      "main": "./dist/panel/create.js",
+      "size": { "min-width": 300, "min-height": 140 }
+    }
+  },
+  "contributions": {
+    "profile": {
+      "editor": {
+        "dragTargetUuid": { "default": "" },
+        "dragExportDirectory": { "default": "" }
+      }
+    },
+    "menu": [{ "path": "i18n:menu.panel", "label": "i18n:atlas-workbench.dragTitle", "message": "open-drag" }],
+    "assets": {
+      "menu": { "methods": "./dist/assets-menu.js", "assetMenu": "onAssetMenu" }
+    },
+    "messages": {
+      "open-drag": { "methods": ["openDrag"] },
+      "selection:select": { "methods": ["onAssetSelected"] },
+      "atlas-workbench:drag-target-changed": { "methods": ["drag.onTargetChanged"] },
+      "atlas-workbench:conversion-progress": { "methods": ["create.onConversionProgress"] },
+      "atlas-workbench:create-request-changed": { "methods": ["create.onCreateRequest"] },
+      "get-drag-settings": { "methods": ["getDragSettings"] },
+      "set-drag-target": { "methods": ["setDragTarget"] },
+      "choose-export-directory": { "methods": ["chooseExportDirectory"] },
+      "set-dropped-export-directory": { "methods": ["setDroppedExportDirectory"] },
+      "reset-export-directory": { "methods": ["resetExportDirectory"] },
+      "export-panel-frame": { "methods": ["exportPanelFrame"] },
+      "add-dropped": { "methods": ["addDropped"] },
+      "split-frame": { "methods": ["splitFrame"] },
+      "open-create": { "methods": ["openCreate"] },
+      "get-create-request": { "methods": ["getCreateRequest"] },
+      "create-atlas": { "methods": ["createAtlas"] },
+      "convert-atlas": { "methods": ["convertAtlas"] },
+      "convert-to-sprites": { "methods": ["convertToSprites"] },
+      "add-images": { "methods": ["addImages"] },
+      "remove-images": { "methods": ["removeImages"] },
+      "split-atlas": { "methods": ["splitAtlas"] }
+    }
+  }
+}
