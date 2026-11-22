@@ -1,8 +1,10 @@
 import { fork, type ForkOptions } from 'node:child_process';
 import type { packSprites, prepareSprite, restoreSprite } from './codec';
-import type { loadPngInputs, packAddition, readAtlas } from './files';
+import type { loadPngInputs, packAddition, packPngFiles, readAtlas, splitAtlasImages } from './files';
 
 type Job =
+    | { kind: 'create'; paths: readonly string[]; textureName: string }
+    | { kind: 'split'; path: string }
     | { kind: 'load'; paths: Parameters<typeof loadPngInputs>[0] }
     | { kind: 'add'; plistPath: string; plist: Buffer; paths: readonly string[] }
     | { kind: 'read'; path: string; frameName?: string }
@@ -10,6 +12,8 @@ type Job =
     | { kind: 'restore'; sprites: readonly Parameters<typeof restoreSprite>[0][] }
     | { kind: 'pack'; args: Parameters<typeof packSprites> };
 type Results = {
+    create: Awaited<ReturnType<typeof packPngFiles>>;
+    split: Awaited<ReturnType<typeof splitAtlasImages>>;
     load: Awaited<ReturnType<typeof loadPngInputs>>;
     add: Awaited<ReturnType<typeof packAddition>>;
     read: Awaited<ReturnType<typeof readAtlas>>;
@@ -58,6 +62,10 @@ export function runImageJob<K extends Job['kind']>(job: Extract<Job, { kind: K }
 }
 
 async function execute(job: Job): Promise<Results[Job['kind']]> {
+    if (job.kind === 'split' || job.kind === 'create') {
+        const files = await import('./files.js');
+        return job.kind === 'split' ? files.splitAtlasImages(job.path) : files.packPngFiles(job.paths, job.textureName);
+    }
     if (job.kind === 'add') {
         const { packAddition } = await import('./files.js');
         return packAddition(job.plistPath, job.plist, job.paths);

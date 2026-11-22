@@ -44,6 +44,10 @@ function runImageJob(job) {
     });
 }
 async function execute(job) {
+    if (job.kind === 'split' || job.kind === 'create') {
+        const files = await import('./files.js');
+        return job.kind === 'split' ? files.splitAtlasImages(job.path) : files.packPngFiles(job.paths, job.textureName);
+    }
     if (job.kind === 'add') {
         const { packAddition } = await import('./files.js');
         return packAddition(job.plistPath, job.plist, job.paths);

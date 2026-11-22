@@ -83,15 +83,20 @@ function checkPlacement(sprite: Sprite): void {
     }
 }
 
-export function restoreSprite(sprite: Sprite): Buffer {
+export function restoreCanvas(sprite: Sprite): Bitmap {
     checkPlacement(sprite);
     const { sourceWidth, sourceHeight, left, top, pixels } = sprite;
+    if (pixels.width === sourceWidth && pixels.height === sourceHeight) return pixels;
     const canvas = bitmap(sourceWidth, sourceHeight);
     for (let y = 0; y < pixels.height; y++) {
         pixels.data.copy(canvas.data, ((y + top) * sourceWidth + left) * 4,
             y * pixels.width * 4, (y + 1) * pixels.width * 4);
     }
-    return encodePng(canvas);
+    return canvas;
+}
+
+export function restoreSprite(sprite: Sprite): Buffer {
+    return encodePng(restoreCanvas(sprite));
 }
 
 export function extractSprites(description: Awaited<ReturnType<typeof readDescription>>, png: Buffer, frameName?: string): Sprite[] {

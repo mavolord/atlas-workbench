@@ -767,3 +767,23 @@ test('native drop registers and cleans up on both supported Creator versions', (
         assert.equal(contents.listenerCount('did-finish-load'), 0);
     }
 });
+
+test('image jobs pack and split without changing RGBA bytes or original canvas', async t => {
+    const { runImageJob } = require('../dist/atlas/packing');
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-workbench-image-job-'));
+    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    const input = path.join(dir, 'sample.png');
+    const image = new PNG({ width: 9, height: 7 });
+    image.data.set([2, 45, 200, 1, 42, 99, 7, 0, 11, 99, 42, 128], (9 * 3 + 2) * 4);
+    await fs.writeFile(input, PNG.sync.write(image));
+    const { frames, packed } = await runImageJob({ kind: 'create', paths: [input], textureName: 'atlas.png' });
+    assert.deepEqual(frames[0].pixels, { width: 3, height: 1 });
+    const plist = path.join(dir, 'atlas.plist');
+    await fs.writeFile(plist, packed.plist);
+    await fs.writeFile(path.join(dir, 'atlas.png'), packed.png);
+    const [out] = await runImageJob({ kind: 'split', path: plist });
+    const decoded = codec.decodePng(out.data);
+    assert.equal(out.name, 'sample.png');
+    assert.deepEqual([decoded.width, decoded.height], [9, 7]);
+    assert.deepEqual(decoded.data, image.data);
+});

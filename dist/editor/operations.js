@@ -121,13 +121,23 @@ async function create(name, clicked, selection, progress) {
             return false;
     }
     progress?.((0, messages_1.t)('convertReadImages'));
-    const old = hasAtlas ? await (0, files_1.readAtlas)(plistPath) : undefined;
+    if (!hasAtlas) {
+        const started = node_perf_hooks_1.performance.now();
+        progress?.((0, messages_1.t)('createPack'));
+        const { frames, packed } = await (0, files_1.packPngFiles)(paths, (0, node_path_1.basename)(pngPath));
+        const ready = node_perf_hooks_1.performance.now();
+        const timing = {};
+        await saveWithImport(plistPath, frames, (stage, verify) => (0, files_1.commitAtlas)(plistPath, pngPath, packed, stage, undefined, verify), undefined, progress, timing);
+        console.info('[atlas-workbench] 新建合图耗时', { frames: frames.length, packMs: Math.round(ready - started),
+            writeMs: Math.round(node_perf_hooks_1.performance.now() - ready) - (timing.importMs ?? 0), importMs: timing.importMs });
+        return true;
+    }
+    const old = await (0, files_1.readAtlas)(plistPath);
     const incoming = await (0, files_1.loadPngInputs)(paths);
-    if (old)
-        progress?.((0, messages_1.t)('createWaitReplace'));
-    if (old && !await confirmReplacements(old, incoming))
+    progress?.((0, messages_1.t)('createWaitReplace'));
+    if (!await confirmReplacements(old, incoming))
         return false;
-    await save(plistPath, (0, files_1.mergeSprites)(old?.sprites ?? [], incoming), old, progress);
+    await save(plistPath, (0, files_1.mergeSprites)(old.sprites, incoming), old, progress);
     return true;
 }
 async function add(uuid) {
@@ -218,8 +228,24 @@ async function remove(clicked, selection) {
 }
 async function split(uuid) {
     const path = await target(uuid);
-    const old = await (0, files_1.readAtlas)(path);
-    return exportFrames(path, old.sprites);
+    const started = node_perf_hooks_1.performance.now();
+    const images = await (0, files_1.splitAtlasImages)(path);
+    const ready = node_perf_hooks_1.performance.now();
+    const output = (0, node_path_1.join)((0, node_path_1.dirname)(path), (0, names_1.fileName)((0, names_1.frameStem)((0, node_path_1.basename)(path))));
+    let promptMs = 0;
+    const wrote = await (0, files_1.exportImages)(images, output, await (0, assets_1.stagingRoot)(), async (names) => {
+        const prompt = node_perf_hooks_1.performance.now();
+        const answer = await confirm((0, messages_1.t)('overwriteExportsTitle'), names.join('\n'));
+        promptMs += node_perf_hooks_1.performance.now() - prompt;
+        return answer;
+    });
+    if (!wrote)
+        return false;
+    const written = node_perf_hooks_1.performance.now();
+    await (0, assets_1.refresh)(output);
+    console.info('[atlas-workbench] 拆分合图耗时', { frames: images.length, splitMs: Math.round(ready - started),
+        writeMs: Math.round(written - ready - promptMs), importMs: Math.round(node_perf_hooks_1.performance.now() - written) });
+    return true;
 }
 async function readSpriteFrame(uuid) {
     const asset = await (0, assets_1.query)(uuid);

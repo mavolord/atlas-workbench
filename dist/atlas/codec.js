@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.MAX_ATLAS_SIDE = void 0;
 exports.readDescription = readDescription;
 exports.decodePng = decodePng;
+exports.restoreCanvas = restoreCanvas;
 exports.restoreSprite = restoreSprite;
 exports.extractSprites = extractSprites;
 exports.prepareSprite = prepareSprite;
@@ -66,14 +67,19 @@ function checkPlacement(sprite) {
         throw new Error(`子图裁切偏移超出原始画布：${sprite.name}`);
     }
 }
-function restoreSprite(sprite) {
+function restoreCanvas(sprite) {
     checkPlacement(sprite);
     const { sourceWidth, sourceHeight, left, top, pixels } = sprite;
+    if (pixels.width === sourceWidth && pixels.height === sourceHeight)
+        return pixels;
     const canvas = bitmap(sourceWidth, sourceHeight);
     for (let y = 0; y < pixels.height; y++) {
         pixels.data.copy(canvas.data, ((y + top) * sourceWidth + left) * 4, y * pixels.width * 4, (y + 1) * pixels.width * 4);
     }
-    return encodePng(canvas);
+    return canvas;
+}
+function restoreSprite(sprite) {
+    return encodePng(restoreCanvas(sprite));
 }
 function extractSprites(description, png, frameName) {
     const sheet = decodePng(png);

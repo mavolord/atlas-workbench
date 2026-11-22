@@ -1,6 +1,6 @@
 import { constants, copyFile, link, lstat, mkdir, mkdtemp, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
-import { extractSprites, packSprites, prepareSprite, readDescription, restoreSprite } from './codec';
+import { extractSprites, packSprites, prepareSprite, readDescription, restoreCanvas, restoreSprite } from './codec';
 import type { FrameGeometry, Sprite } from './codec';
 import { fileName, frameStem, nameKey } from './names';
 import { inCreator, runImageJob } from './packing';
@@ -71,10 +71,35 @@ export async function packAddition(plistPath: string, plist: Buffer, paths: read
     if (!old.plist.equals(plist)) throw new Error(`图集在确认期间发生变化，请重试：${plistPath}`);
     const sprites = mergeSprites(old.sprites, await loadPngInputs(paths));
     const packed = await packSprites(sprites, basename(old.pngPath), old.description);
-    const frames = sprites.map(({ name, sourceWidth, sourceHeight, left, top, pixels }) => ({
+    return { old: { pngPath: old.pngPath, plist: old.plist, png: old.png }, frames: frameGeometry(sprites), packed };
+}
+
+function frameGeometry(sprites: readonly Sprite[]): FrameGeometry[] {
+    return sprites.map(({ name, sourceWidth, sourceHeight, left, top, pixels }) => ({
         name, sourceWidth, sourceHeight, left, top, pixels: { width: pixels.width, height: pixels.height },
     }));
-    return { old: { pngPath: old.pngPath, plist: old.plist, png: old.png }, frames, packed };
+}
+
+export async function packPngFiles(paths: readonly string[], textureName: string): Promise<{ frames: FrameGeometry[]; packed: PackedAtlas }> {
+    if (inCreator) return runImageJob({ kind: 'create', paths, textureName });
+    const sprites = await loadPngInputs(paths);
+    return { frames: frameGeometry(sprites), packed: await packSprites(sprites, textureName) };
+}
+
+type ExportImage = { name: string; data: Buffer };
+
+export async function splitAtlasImages(path: string): Promise<ExportImage[]> {
+    if (inCreator) return runImageJob({ kind: 'split', path });
+    const { sprites } = await readAtlas(path);
+    const { default: sharp } = await import('sharp');
+    const images: ExportImage[] = [];
+    for (const sprite of sprites) {
+        const { width, height, data } = restoreCanvas(sprite);
+        const png = await sharp(data, { raw: { width, height, channels: 4 } })
+            .png({ compressionLevel: 4, adaptiveFiltering: true }).toBuffer();
+        images.push({ name: sprite.name, data: png });
+    }
+    return images;
 }
 
 /** Keep an existing key and its editor identity when a new PNG replaces it. */
@@ -193,13 +218,22 @@ export async function exportSprites(
     sprites: readonly Sprite[], output: string, stagingRoot: string,
     confirmOverwrite?: (names: string[]) => Promise<boolean>,
 ): Promise<boolean> {
+    function* encoded() {
+        for (const sprite of sprites) yield { name: sprite.name, data: restoreSprite(sprite) };
+    }
+    return exportImages(encoded(), output, stagingRoot, confirmOverwrite);
+}
+
+export async function exportImages(
+    images: Iterable<ExportImage>, output: string, stagingRoot: string,
+    confirmOverwrite?: (names: string[]) => Promise<boolean>,
+): Promise<boolean> {
     await mkdir(output, { recursive: true });
     const dir = await lstat(output);
     if (!dir.isDirectory() || dir.isSymbolicLink()) throw new Error(`不是普通输出目录：${output}`);
     const writes: Write[] = [];
-    for (const sprite of sprites) {
-        const path = join(output, `${fileName(frameStem(sprite.name))}.png`);
-        const data = restoreSprite(sprite);
+    for (const { name, data } of images) {
+        const path = join(output, `${fileName(frameStem(name))}.png`);
         const before = await readOptional(path);
         if (!before?.equals(data)) writes.push({ path, data, before });
     }

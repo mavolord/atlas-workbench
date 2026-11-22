@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks';
 import type { IAssetMeta } from '@cocos/creator-types/editor/packages/asset-db/@types/public';
 import { readDescription } from '../atlas/codec';
 import type { FrameGeometry, Sprite } from '../atlas/codec';
-import { commitAtlas, exportSprites, loadPngInputs, mergeSprites, pngInputNames, prepareAddition, readAtlas, readOptional, replacementNames, writeAtlas } from '../atlas/files';
+import { commitAtlas, exportImages, exportSprites, loadPngInputs, mergeSprites, packPngFiles, pngInputNames, prepareAddition, readAtlas, readOptional, replacementNames, splitAtlasImages, writeAtlas } from '../atlas/files';
 import type { AtlasOnDisk, AtlasSnapshot } from '../atlas/files';
 import { fileName, frameStem, nameKey } from '../atlas/names';
 import { checkImported, getMeta, isAtlas, isAtlasFrame, isImage, owner, projectAssetPath, query, refresh, stagingRoot } from './assets';
@@ -111,11 +111,23 @@ export async function create(name: string, clicked: string, selection: string[],
         if (!await confirm(t('mergeTitle'), plistPath)) return false;
     }
     progress?.(t('convertReadImages'));
-    const old = hasAtlas ? await readAtlas(plistPath) : undefined;
+    if (!hasAtlas) {
+        const started = performance.now();
+        progress?.(t('createPack'));
+        const { frames, packed } = await packPngFiles(paths, basename(pngPath));
+        const ready = performance.now();
+        const timing: { importMs?: number } = {};
+        await saveWithImport(plistPath, frames, (stage, verify) => commitAtlas(plistPath, pngPath, packed, stage, undefined, verify),
+            undefined, progress, timing);
+        console.info('[atlas-workbench] 新建合图耗时', { frames: frames.length, packMs: Math.round(ready - started),
+            writeMs: Math.round(performance.now() - ready) - (timing.importMs ?? 0), importMs: timing.importMs });
+        return true;
+    }
+    const old = await readAtlas(plistPath);
     const incoming = await loadPngInputs(paths);
-    if (old) progress?.(t('createWaitReplace'));
-    if (old && !await confirmReplacements(old, incoming)) return false;
-    await save(plistPath, mergeSprites(old?.sprites ?? [], incoming), old, progress);
+    progress?.(t('createWaitReplace'));
+    if (!await confirmReplacements(old, incoming)) return false;
+    await save(plistPath, mergeSprites(old.sprites, incoming), old, progress);
     return true;
 }
 
@@ -199,8 +211,23 @@ export async function remove(clicked: string, selection: string[]): Promise<bool
 
 export async function split(uuid: string): Promise<boolean> {
     const path = await target(uuid);
-    const old = await readAtlas(path);
-    return exportFrames(path, old.sprites);
+    const started = performance.now();
+    const images = await splitAtlasImages(path);
+    const ready = performance.now();
+    const output = join(dirname(path), fileName(frameStem(basename(path))));
+    let promptMs = 0;
+    const wrote = await exportImages(images, output, await stagingRoot(), async names => {
+        const prompt = performance.now();
+        const answer = await confirm(t('overwriteExportsTitle'), names.join('\n'));
+        promptMs += performance.now() - prompt;
+        return answer;
+    });
+    if (!wrote) return false;
+    const written = performance.now();
+    await refresh(output);
+    console.info('[atlas-workbench] 拆分合图耗时', { frames: images.length, splitMs: Math.round(ready - started),
+        writeMs: Math.round(written - ready - promptMs), importMs: Math.round(performance.now() - written) });
+    return true;
 }
 
 export async function readSpriteFrame(uuid: string): Promise<{ path: string; pngPath: string; sprite: Sprite }> {
