@@ -8,6 +8,8 @@
   "main": "./dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepackage": "npm run build",
+    "package": "node scripts/package.cjs",
     "test": "npm run build && node test/atlas.test.cjs"
   },
   "dependencies": {

@@ -43,6 +43,25 @@ Creator 加载 `dist/`，本仓库同时跟踪源码和编译产物。修改 Typ
 
 `npm test` 会先构建，再验证像素、旋转和裁切、九宫格扩边、引用迁移、回退和拖放事件路由。测试自动生成 PNG 和格式 2 / 3 的旋转裁切样本，写入系统临时目录并在完成后清理。克隆本仓库并安装依赖后即可运行。其他验证步骤见 [测试与手动验证](docs/MAINTENANCE.md#测试与手动验证)。
 
+## 打包分享
+
+开发机安装 Node.js 20.9+ 和 npm 10.1+，在仓库根目录执行：
+
+```sh
+npm ci
+npm run package
+```
+
+命令先编译扩展，然后按锁文件为每个目标安装运行依赖，并生成以下 ZIP。可以在同一台开发机上交叉打包。macOS / Linux 打包机需要系统命令 `zip`，Windows 打包机使用系统自带的 `tar.exe`。
+
+| 接收方的 Creator 架构 | 单独打包命令 |
+| --- | --- |
+| macOS Apple 芯片原生版 | `npm run package -- darwin-arm64` |
+| macOS Intel 版（含 Rosetta 运行） | `npm run package -- darwin-x64` |
+| Windows x64 版 | `npm run package -- win32-x64` |
+
+产物位于 `release/atlas-workbench-<版本>-<平台与架构>.zip`。将对应 ZIP 解压到接收方项目的 `extensions/`，确认路径为 `extensions/atlas-workbench/package.json`，再到 Creator 扩展管理器启用或重新加载。发布包已包含运行依赖，接收方无需运行 npm。
+
 ## 维护入口
 
 - `source/atlas/codec.ts`：用 `@jeansoft/cocos-atlas-tool` 解读 Cocos 帧，`pngjs` 按像素还原，并以原始尺寸、偏移和附加帧属性生成 plist。
