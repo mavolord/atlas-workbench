@@ -28,7 +28,7 @@ export function installDropListeners(enable: boolean, fileDragChannel?: string, 
     const scope = window as unknown as Record<symbol, AbortController | undefined>;
     scope[key]?.abort();
     delete scope[key];
-    if (!enable || typeof Editor === 'undefined' || Editor.App.version !== '3.8.7') return;
+    if (!enable || typeof Editor === 'undefined') return;
 
     const controller = new AbortController();
     scope[key] = controller;
@@ -299,7 +299,7 @@ export function installDropListeners(enable: boolean, fileDragChannel?: string, 
 }
 
 export function enableNativeDrop(): () => void {
-    if (Editor.App.version !== '3.8.7') return () => {};
+    if (!['3.8.7', '3.8.8'].includes(Editor.App.version)) return () => {};
     const { app, BrowserWindow, ipcMain, nativeImage } = require('electron') as typeof import('electron');
     const windows = new Map<Contents, () => void>();
     const fileDragChannel = process.platform === 'win32' || process.platform === 'darwin'

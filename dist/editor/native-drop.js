@@ -13,7 +13,7 @@ function installDropListeners(enable, fileDragChannel, dragHint, addHint) {
     const scope = window;
     scope[key]?.abort();
     delete scope[key];
-    if (!enable || typeof Editor === 'undefined' || Editor.App.version !== '3.8.7')
+    if (!enable || typeof Editor === 'undefined')
         return;
     const controller = new AbortController();
     scope[key] = controller;
@@ -304,7 +304,7 @@ function installDropListeners(enable, fileDragChannel, dragHint, addHint) {
     }, options);
 }
 function enableNativeDrop() {
-    if (Editor.App.version !== '3.8.7')
+    if (!['3.8.7', '3.8.8'].includes(Editor.App.version))
         return () => { };
     const { app, BrowserWindow, ipcMain, nativeImage } = require('electron');
     const windows = new Map();

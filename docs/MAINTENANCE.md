@@ -17,7 +17,7 @@
 | `source/editor/asset-conversion.ts` | 两种转换共用的引用迁移、删除前校验和失败回退 |
 | `source/editor/reference-migration.ts` | 扫描、压缩 UUID 别名、定点替换和引用数量校验 |
 | `source/editor/reference-scan-worker.ts` | 引用扫描的 Worker 入口 |
-| `source/editor/native-drop.ts` | Creator 3.8.7 资源树拖放、拖出图标、窗口事件和清理 |
+| `source/editor/native-drop.ts` | Creator 3.8.7 / 3.8.8 资源树拖放、拖出图标、窗口事件和清理 |
 | `source/editor/drag-file.ts` | 为 Explorer / Finder 准备原名临时 PNG |
 | `source/editor/drag-settings.ts` | 最近目标图集、导出目录、选择事件串行化和设置恢复 |
 | `source/panel/create.ts` | 创建 / 转换输入面板、主动读取选区、显示进度 |
@@ -127,7 +127,7 @@ offsetY = (sourceHeight - trimmedHeight) / 2 - top
 
 ### 原生资源树拖放
 
-`native-drop.ts` 通过 Electron 向本地 Creator 窗口注入运行期监听。没有修改编辑器安装目录或引擎源码。它依赖 3.8.7 的 DOM 与 Vue 行属性，代码严格检查版本为 `3.8.7`，清单中的 `>=3.8.7` 不代表原生拖放在更高版本已适配。
+`native-drop.ts` 通过 Electron 向本地 Creator 窗口注入运行期监听。没有修改编辑器安装目录或引擎源码。已核对 macOS 安装包，3.8.7 和 3.8.8 的资源树模板和行组件相同。主进程仅为这两个版本启用监听，清单中的 `>=3.8.7` 不代表原生拖放在更高版本已适配。
 
 依赖点包括 `div.assets`、`ui-drag-area.tree`、`div.tree-node`、行的 `__vue__.$props.asset` 和拖拽数据。资源树复用行节点，处理事件时重新取行资源，避免导错子图。
 
@@ -135,7 +135,7 @@ offsetY = (sourceHeight - trimmedHeight) / 2 - top
 
 Windows 资源管理器 / Finder 拖出使用独立的 ↗ 图标。原生 SpriteFrame 拖动带的是编辑器资源信息，OS 文件拖动需要已存在的磁盘 PNG。资源预览中的缩略图可能叫 `thumbnail-middle.png`，不能拿它当原名导出文件。
 
-临时 PNG 位于 `temp/atlas-workbench/drag-file-*/`，15 分钟后清理，为系统读取文件留出时间。macOS 的 Electron startDrag 需要非空图标，当前生成最大 48 × 48 的预览。Windows 已实测，macOS 真机拖放仍待验证，Linux 未接入 OS 文件拖出通道。
+临时 PNG 位于 `temp/atlas-workbench/drag-file-*/`，15 分钟后清理，为系统读取文件留出时间。macOS 的 Electron startDrag 需要非空图标，当前生成最大 48 × 48 的预览。Windows 已实测，macOS 已在 Creator 3.8.8 真机验证拖入和拖出，Linux 未接入 OS 文件拖出通道。
 
 注入函数通过 `toString()` 传入窗口，函数体必须自包含。扩展卸载和窗口重载要清理 AbortController、MutationObserver、定时器、IPC 监听和窗口回调。
 

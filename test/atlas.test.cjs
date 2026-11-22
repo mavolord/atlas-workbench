@@ -683,7 +683,7 @@ test('native drops route expanded child rows to their atlas and track the source
     }
     let selected = [];
     const Editor = {
-        App: { version: '3.8.7' },
+        App: { version: '3.8.8' },
         Selection: { getSelected: () => selected },
         Message: { request: (...args) => { requests.push(args); return Promise.resolve(true); } },
     };
@@ -740,4 +740,30 @@ test('native drops route expanded child rows to their atlas and track the source
         new Element('ui-drag-area.tree'), new Element('div.assets')];
     assert.equal(dispatch('dragstart', child, transfer(), {}, handle), true);
     assert.deepEqual(fileDrags, [['file-drag', child.uuid]]);
+});
+
+test('native drop registers and cleans up on both supported Creator versions', () => {
+    const { runInNewContext } = require('node:vm');
+    const { EventEmitter } = require('node:events');
+    const { enableNativeDrop, installDropListeners } = require('../dist/editor/native-drop');
+    for (const version of ['3.8.7', '3.8.8', '3.8.9']) {
+        const scripts = [];
+        const contents = Object.assign(new EventEmitter(), {
+            getURL: () => 'file:///Applications/CocosCreator.app/Contents/Resources/app.asar/editor.html',
+            isDestroyed: () => false,
+            executeJavaScript: async script => { scripts.push(script); },
+        });
+        const electron = { app: new EventEmitter(), ipcMain: new EventEmitter(),
+            BrowserWindow: { getAllWindows: () => [{ webContents: contents }] } };
+        const stop = runInNewContext(`(${enableNativeDrop.toString()})()`, {
+            Editor: { App: { version } }, require: () => electron, process: { platform: 'darwin' },
+            installDropListeners, messages_1: { t: key => key },
+        });
+        const supported = version !== '3.8.9';
+        assert.equal(scripts.length, Number(supported));
+        assert.equal(electron.ipcMain.listenerCount('atlas-workbench:start-file-drag'), Number(supported));
+        stop();
+        assert.equal(electron.ipcMain.listenerCount('atlas-workbench:start-file-drag'), 0);
+        assert.equal(contents.listenerCount('did-finish-load'), 0);
+    }
 });
