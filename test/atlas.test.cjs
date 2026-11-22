@@ -787,3 +787,30 @@ test('image jobs pack and split without changing RGBA bytes or original canvas',
     assert.deepEqual([decoded.width, decoded.height], [9, 7]);
     assert.deepEqual(decoded.data, image.data);
 });
+
+test('CLI returns JSON, resolves paths from cwd, and preserves conflicting outputs', async t => {
+    const { spawnSync } = require('node:child_process');
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-cli-'));
+    t.after(() => fs.rm(cwd, { recursive: true, force: true }));
+    function call(args, status = 0) {
+        const result = spawnSync(process.execPath, [require.resolve('../dist/cli'), ...args], { cwd, encoding: 'utf8' });
+        assert.equal(result.status, status, result.stderr);
+        const reply = JSON.parse(status ? result.stderr.trim().split('\n').at(-1) : result.stdout);
+        assert.equal(reply.ok, status === 0);
+        return reply;
+    }
+    const image = new PNG({ width: 2, height: 2 });
+    image.data.fill(127);
+    await fs.writeFile(path.join(cwd, 'test 图.png'), PNG.sync.write(image));
+    assert.ok(call(['--help']).commands.split);
+    assert.equal(call(['pack', 'out/demo.plist', 'test 图.png']).frameCount, 1);
+    call(['pack', 'out/demo.plist', 'test 图.png'], 1);
+    assert.equal(call(['inspect', 'out/demo.plist']).frames[0].name, 'test 图.png');
+    const args = ['split', 'out/demo.plist', 'frames'];
+    const [file] = call(args).files;
+    assert.deepEqual(codec.decodePng(await fs.readFile(file)).data, image.data);
+    assert.deepEqual(call(args).files, [file]);
+    await fs.writeFile(file, 'keep');
+    call(args, 1);
+    assert.equal(await fs.readFile(file, 'utf8'), 'keep');
+});

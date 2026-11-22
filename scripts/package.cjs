@@ -19,7 +19,7 @@ function buildArchive(target) {
     const archive = path.join(pending, archiveName);
     try {
         fs.mkdirSync(extension);
-        for (const name of ['package.json', 'package-lock.json', '.npmrc', 'dist', 'i18n']) {
+        for (const name of ['package.json', 'package-lock.json', '.npmrc', 'dist', 'i18n', 'README.md']) {
             fs.cpSync(path.join(root, name), path.join(extension, name), { recursive: true });
         }
         execFileSync(process.execPath, [process.env.npm_execpath, 'ci', '--omit=dev', '--include=optional',

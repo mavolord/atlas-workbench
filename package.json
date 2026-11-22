@@ -7,6 +7,7 @@
   "description": "i18n:atlas-workbench.description",
   "main": "./dist/main.js",
   "scripts": {
+    "atlas": "node dist/cli.js",
     "build": "tsc -p tsconfig.json",
     "prepackage": "npm run build",
     "package": "node scripts/package.cjs",

@@ -43,6 +43,25 @@ Creator 加载 `dist/`，本仓库同时跟踪源码和编译产物。修改 Typ
 
 `npm test` 会先构建，再验证像素、旋转和裁切、九宫格扩边、引用迁移、回退和拖放事件路由。测试自动生成 PNG 和格式 2 / 3 的旋转裁切样本，写入系统临时目录并在完成后清理。克隆本仓库并安装依赖后即可运行。其他验证步骤见 [测试与手动验证](docs/MAINTENANCE.md#测试与手动验证)。
 
+## AI 和脚本调用
+
+支持终端的 AI 可以直接运行 CLI。使用 Node.js 20.9+，其平台和 CPU 架构需与插件依赖匹配。从 Creator 项目根目录运行：
+
+```sh
+node extensions/atlas-workbench/dist/cli.js --help
+node extensions/atlas-workbench/dist/cli.js pack out/ui.plist "images/play button.png" images/pause.png
+node extensions/atlas-workbench/dist/cli.js inspect out/ui.plist
+node extensions/atlas-workbench/dist/cli.js split out/ui.plist out/frames
+```
+
+也可以在插件目录运行 `npm run --silent atlas -- --help`。路径相对于调用进程的工作目录。调用方应将路径作为独立参数传入。成功时退出码为 0，stdout 输出单个含 `ok: true` 的 JSON 对象；失败时退出码为 1，stderr 输出含 `ok: false` 和 `error` 的 JSON 错误。
+
+- `inspect` 读取 plist，返回贴图路径、格式、尺寸、帧名、原始画布尺寸和旋转标记。
+- `pack` 从显式列出的 PNG 新建一对同名 plist / PNG，保留源文件。目标已存在时会报错。
+- `split` 恢复原始画布并返回输出 PNG 的绝对路径列表。相同文件可重复导出，遇到同名且内容不同的文件时整批停止。
+
+CLI 可在 Creator 关闭时使用。需要迁移场景或 Prefab 引用的资源转换仍通过 Creator 编辑器执行。
+
 ## 打包分享
 
 开发机安装 Node.js 20.9+ 和 npm 10.1+，在仓库根目录执行：
