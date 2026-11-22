@@ -1,27 +1,25 @@
-import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { restoreSprite } from '../atlas/codec';
 import { fileName, frameStem } from '../atlas/names';
 import { stagingRoot } from './assets';
-import { readSpriteFrame } from './operations';
+import { readSpriteFrames } from './operations';
 
-export async function stageSpriteDragFile(uuid: string): Promise<string> {
-    const { sprite } = await readSpriteFrame(uuid);
-    const png = restoreSprite(sprite);
-    const name = `${fileName(frameStem(sprite.name))}.png`;
+export async function stageSpriteDragFiles(ids: string[]): Promise<string[]> {
+    const frames = await readSpriteFrames(ids);
     const dir = await mkdtemp(join(await stagingRoot(), 'drag-file-'));
-    const file = join(dir, name);
-    async function cleanup(): Promise<void> {
-        await unlink(file).catch(() => {});
-        await rmdir(dir).catch(() => {});
-    }
+    const files: string[] = [];
+    const cleanup = () => rm(dir, { recursive: true, force: true }).catch(error => console.warn(error));
     try {
-        await writeFile(file, png, { flag: 'wx' });
+        for (const { sprite } of frames) {
+            const path = join(dir, fileName(frameStem(sprite.name)) + '.png');
+            await writeFile(path, restoreSprite(sprite), { flag: 'wx' });
+            files.push(path);
+        }
     } catch (error) {
         await cleanup();
         throw error;
     }
-    // Explorer or Finder may still be reading the source after the drag ends.
     setTimeout(() => { void cleanup(); }, 15 * 60 * 1000).unref();
-    return file;
+    return files;
 }

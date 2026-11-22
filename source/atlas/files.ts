@@ -21,7 +21,7 @@ export type AtlasOnDisk = AtlasSnapshot & {
     description: Pick<Awaited<ReturnType<typeof readDescription>>, 'format' | 'metadata' | 'textureName'>;
 };
 
-export async function readAtlas(plistPath: string, frameName?: string): Promise<AtlasOnDisk> {
+export async function readAtlas(plistPath: string, frameName?: string | readonly string[]): Promise<AtlasOnDisk> {
     if (inCreator) return runImageJob({ kind: 'read', path: plistPath, frameName });
     const plist = await readOptional(plistPath);
     if (!plist) throw new Error(`找不到图集：${plistPath}`);

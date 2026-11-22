@@ -8,7 +8,7 @@ exports.add = add;
 exports.addDropped = addDropped;
 exports.remove = remove;
 exports.split = split;
-exports.readSpriteFrame = readSpriteFrame;
+exports.readSpriteFrames = readSpriteFrames;
 exports.splitFrame = splitFrame;
 exports.exportPanelFrame = exportPanelFrame;
 const promises_1 = require("node:fs/promises");
@@ -247,65 +247,79 @@ async function split(uuid) {
         writeMs: Math.round(written - ready - promptMs), importMs: Math.round(node_perf_hooks_1.performance.now() - written) });
     return true;
 }
-async function readSpriteFrame(uuid) {
-    const asset = await (0, assets_1.query)(uuid);
-    if (!(0, assets_1.isAtlasFrame)(asset))
-        throw new Error('请拖入一张图集子图。');
-    const atlasId = (0, assets_1.owner)(uuid);
-    const path = await target(atlasId);
-    const meta = await (0, assets_1.getMeta)(atlasId);
-    const frame = Object.values(meta.subMetas).find(item => item.uuid === uuid);
-    if (!frame)
-        throw new Error('子图已不存在，请刷新图集后重试。');
-    const old = await (0, files_1.readAtlas)(path, frame.name);
-    if (old.sprites.length !== 1)
-        throw new Error('子图与 plist 不一致，请刷新图集后重试。');
-    return { path, pngPath: old.pngPath, sprite: old.sprites[0] };
+async function readSpriteFrames(input) {
+    const ids = [...new Set(typeof input === 'string' ? [input] : input)];
+    if (!ids.length)
+        throw new Error((0, messages_1.t)('dropOneFrame'));
+    const groups = new Map();
+    for (const id of ids) {
+        if (!(0, assets_1.isAtlasFrame)(await (0, assets_1.query)(id)))
+            throw new Error((0, messages_1.t)('dropOneFrame'));
+        const atlas = (0, assets_1.owner)(id);
+        if (!groups.has(atlas))
+            groups.set(atlas, []);
+        groups.get(atlas).push(id);
+    }
+    const result = new Map();
+    const outputNames = new Set();
+    for (const [atlas, selected] of groups) {
+        const path = await target(atlas);
+        const meta = await (0, assets_1.getMeta)(atlas);
+        const byId = new Map(Object.values(meta.subMetas).map(frame => [frame.uuid, frame.name]));
+        const names = selected.map(id => {
+            const name = byId.get(id);
+            if (!name)
+                throw new Error('子图已不存在，请刷新图集后重试。');
+            const key = (0, names_1.nameKey)(name);
+            if (outputNames.has(key))
+                throw new Error(`选中的子图有同名输出：${name}.png`);
+            outputNames.add(key);
+            return name;
+        });
+        const old = await (0, files_1.readAtlas)(path, names);
+        const sprites = new Map(old.sprites.map(sprite => [(0, names_1.frameStem)(sprite.name), sprite]));
+        selected.forEach((id, index) => {
+            const sprite = sprites.get(names[index]);
+            if (!sprite)
+                throw new Error('子图与 plist 不一致，请刷新图集后重试。');
+            result.set(id, { path, pngPath: old.pngPath, sprite });
+        });
+    }
+    return ids.map(id => result.get(id));
 }
-async function splitFrame(uuid, folderUuid) {
-    const { path, sprite } = await readSpriteFrame(uuid);
-    let output;
+async function splitFrame(input, folderUuid) {
+    let directory = '';
     if (folderUuid) {
         const folder = await (0, assets_1.query)(folderUuid);
         if (!folder.isDirectory)
             throw new Error('请把子图拖到项目文件夹。');
-        output = await (0, assets_1.projectAssetPath)(folder, true);
+        directory = await (0, assets_1.projectAssetPath)(folder, true);
     }
-    if (!await exportFrames(path, [sprite], output))
-        return false;
-    if (output) {
-        const pngPath = (0, node_path_1.join)(output, `${(0, names_1.frameStem)(sprite.name)}.png`);
-        Editor.Task.addNotice({
-            title: (0, messages_1.t)('frameExportReady'),
-            message: (0, node_path_1.relative)(Editor.Project.path, pngPath),
-            type: 'success',
-            timeout: 3500,
-        });
-    }
-    return true;
+    return exportSelected(input, directory, !!folderUuid);
 }
-async function exportPanelFrame(uuid, directory) {
-    if (!directory)
-        return splitFrame(uuid);
-    const output = await (0, drag_settings_1.requireExportDirectory)(directory);
-    const { pngPath, sprite } = await readSpriteFrame(uuid);
-    const destination = (0, node_path_1.join)(output, `${(0, names_1.fileName)((0, names_1.frameStem)(sprite.name))}.png`);
-    if ((0, names_1.nameKey)(destination) === (0, names_1.nameKey)(await (0, promises_1.realpath)(pngPath))) {
+async function exportPanelFrame(input, directory) {
+    return exportSelected(input, directory && await (0, drag_settings_1.requireExportDirectory)(directory), false);
+}
+async function exportSelected(input, directory, notify) {
+    const frames = await readSpriteFrames(input);
+    const first = frames[0];
+    if (!directory && frames.some(frame => frame.path !== first.path)) {
+        throw new Error((0, messages_1.t)('dropChooseBatchDirectory'));
+    }
+    const output = directory || (0, node_path_1.join)((0, node_path_1.dirname)(first.path), (0, names_1.fileName)((0, names_1.frameStem)((0, node_path_1.basename)(first.path))));
+    const textures = new Set(await Promise.all([...new Set(frames.map(frame => frame.pngPath))].map(async (path) => (0, names_1.nameKey)(await (0, promises_1.realpath)(path)))));
+    const destinations = frames.map(({ sprite }) => (0, node_path_1.join)(output, `${(0, names_1.fileName)((0, names_1.frameStem)(sprite.name))}.png`));
+    if (destinations.some(path => textures.has((0, names_1.nameKey)(path))))
         throw new Error((0, messages_1.t)('dropAtlasTextureConflict'));
-    }
-    // Place staging on the destination volume, which can differ from the project volume.
-    if (!await (0, files_1.exportSprites)([sprite], output, output, names => confirm((0, messages_1.t)('overwriteExportsTitle'), names.join('\n')))) {
-        return false;
-    }
     const local = (0, node_path_1.relative)(await (0, promises_1.realpath)((0, node_path_1.join)(Editor.Project.path, 'assets')), output);
-    if (local !== '..' && !local.startsWith(`..${node_path_1.sep}`) && !(0, node_path_1.isAbsolute)(local))
-        await (0, assets_1.refresh)(output);
-    return true;
-}
-async function exportFrames(path, sprites, output = (0, node_path_1.join)((0, node_path_1.dirname)(path), (0, names_1.fileName)((0, names_1.frameStem)((0, node_path_1.basename)(path))))) {
-    if (!await (0, files_1.exportSprites)(sprites, output, await (0, assets_1.stagingRoot)(), names => confirm((0, messages_1.t)('overwriteExportsTitle'), names.join('\n')))) {
+    const inProject = local !== '..' && !local.startsWith(`..${node_path_1.sep}`) && !(0, node_path_1.isAbsolute)(local);
+    if (!await (0, files_1.exportSprites)(frames.map(frame => frame.sprite), output, inProject ? await (0, assets_1.stagingRoot)() : output, names => confirm((0, messages_1.t)('overwriteExportsTitle'), names.join('\n'))))
         return false;
+    if (inProject)
+        await (0, assets_1.refresh)(output);
+    if (notify) {
+        Editor.Task.addNotice({ title: (0, messages_1.t)('frameExportReady'),
+            message: destinations.map(path => (0, node_path_1.relative)(Editor.Project.path, path)).join('\n'), type: 'success', timeout: 3500 });
     }
-    await (0, assets_1.refresh)(output);
     return true;
 }

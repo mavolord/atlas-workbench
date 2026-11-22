@@ -21,6 +21,7 @@ function installDropListeners(enable, fileDragChannel, dragHint, addHint) {
     const frameDragType = 'application/x-atlas-workbench-frame';
     const handleSelector = '[data-atlas-workbench-drag-file]';
     let draggedFrameUuid;
+    let pressed;
     let dropOutline;
     let dropLabel;
     let leaveTimer;
@@ -60,7 +61,7 @@ function installDropListeners(enable, fileDragChannel, dragHint, addHint) {
                 icon.textContent = '↗';
                 icon.style.cssText = 'margin-left:auto;flex:0 0 18px;display:grid;place-items:center;'
                     + 'align-self:stretch;cursor:grab;user-select:none;position:relative;z-index:1;';
-                for (const event of ['click', 'dblclick'])
+                for (const event of ['mousedown', 'click', 'dblclick'])
                     icon.addEventListener(event, input => input.stopPropagation());
                 item.append(icon);
             }
@@ -218,27 +219,43 @@ function installDropListeners(enable, fileDragChannel, dragHint, addHint) {
         }
         return paths;
     }
+    // Capture the selection before Creator handles the row press and can collapse it.
+    window.addEventListener('pointerdown', event => {
+        pressed = undefined;
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey)
+            return;
+        const asset = row(event);
+        if (!asset || !isFrame(asset))
+            return;
+        const ids = [...Editor.Selection.getSelected('asset')];
+        if (ids.includes(asset.uuid))
+            pressed = { uuid: asset.uuid, ids };
+    }, options);
+    window.addEventListener('pointerup', () => { pressed = undefined; }, options);
+    window.addEventListener('pointercancel', () => { pressed = undefined; }, options);
     window.addEventListener('dragstart', event => {
         const asset = row(event);
         draggedFrameUuid = undefined;
+        const snapshot = pressed;
+        pressed = undefined;
+        if (!asset || !isFrame(asset))
+            return;
+        const selected = snapshot?.uuid === asset.uuid ? snapshot.ids : Editor.Selection.getSelected('asset');
+        const ids = selected.includes(asset.uuid) ? [...new Set([asset.uuid, ...selected])] : [asset.uuid];
+        const payload = ids.length === 1 ? asset.uuid : ids;
         if (fileDragChannel && event.composedPath().some(entry => entry instanceof Element && entry.matches(handleSelector))) {
             event.preventDefault();
             event.stopImmediatePropagation();
-            if (!asset || !isFrame(asset))
-                return;
             const { ipcRenderer } = require('electron');
-            ipcRenderer.send(fileDragChannel, asset.uuid);
+            ipcRenderer.send(fileDragChannel, payload);
             return;
         }
-        if (!asset || !isFrame(asset) || !event.dataTransfer)
+        if (!event.dataTransfer || !ids.every(id => id.includes('@')))
             return;
         // The asset tree updates selection during a drag and after an import.
         // Use the source and selection from the start of this particular drag.
-        const selected = Editor.Selection.getSelected('asset');
-        if (selected.includes(asset.uuid) && selected.length > 1)
-            return;
-        draggedFrameUuid = asset.uuid;
-        event.dataTransfer.setData(frameDragType, asset.uuid);
+        draggedFrameUuid = payload;
+        event.dataTransfer.setData(frameDragType, typeof payload === 'string' ? payload : JSON.stringify(payload));
         // The normal tree has no move operation for atlas subassets. Advertise
         // copy at drag start so Chromium can deliver a drop onto our export target.
         event.dataTransfer.effectAllowed = 'copyMove';
@@ -285,8 +302,19 @@ function installDropListeners(enable, fileDragChannel, dragHint, addHint) {
         if (!asset || asset.readonly || !data || !/^db:\/\/assets(?:\/|$)/.test(asset.url))
             return;
         const files = data.types.includes('Files');
-        const frameUuid = !files && (data.getData(frameDragType) || localFrameUuid);
-        if (frameUuid && asset.isDirectory) {
+        const encoded = !files && data.getData(frameDragType);
+        let frameUuid = localFrameUuid;
+        if (!files && !frameUuid && encoded) {
+            try {
+                const parsed = encoded.startsWith('[') ? JSON.parse(encoded) : encoded;
+                if (typeof parsed === 'string' || (Array.isArray(parsed) && parsed.length && parsed.every(id => typeof id === 'string')))
+                    frameUuid = parsed;
+            }
+            catch {
+                return;
+            }
+        }
+        if (!files && frameUuid && asset.isDirectory) {
             event.preventDefault();
             event.stopImmediatePropagation();
             void Editor.Message.request('atlas-workbench', 'split-frame', frameUuid, asset.uuid).catch(console.error);
@@ -317,23 +345,25 @@ function enableNativeDrop() {
     const canDrag = (sender) => active && windows.has(sender) && isLocalEditor(sender);
     async function startFileDrag(event, uuid) {
         const sender = event.sender;
+        const ids = Array.isArray(uuid) ? uuid : [uuid];
         if (draggingFile || !canDrag(sender) || event.senderFrame !== sender.mainFrame
-            || typeof uuid !== 'string' || !/^[\w-]+@[\w-]+$/.test(uuid))
+            || !ids.length || !ids.every(id => typeof id === 'string' && /^[\w-]+@[\w-]+$/.test(id)))
             return;
         draggingFile = true;
         try {
-            const file = await (0, drag_file_1.stageSpriteDragFile)(uuid);
+            const files = await (0, drag_file_1.stageSpriteDragFiles)(ids);
             if (!canDrag(sender))
                 return;
             // Electron requires a non-empty drag image on macOS. Keep even very
             // tall or wide PNGs within the same 48 × 48 preview bounds.
-            const image = nativeImage.createFromPath(file);
+            const image = nativeImage.createFromPath(files[0]);
             if (image.isEmpty())
                 throw new Error((0, messages_1.t)('dragIconFailed'));
             const { width, height } = image.getSize();
             const scale = Math.min(1, 48 / Math.max(width, height));
             const icon = image.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) });
-            sender.startDrag({ file, icon });
+            const item = { file: files[0], files, icon };
+            sender.startDrag(item);
         }
         catch (error) {
             if (canDrag(sender))

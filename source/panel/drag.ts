@@ -9,6 +9,13 @@ let changeTarget: ((choice: AtlasChoice) => void) | undefined;
 let dispose: (() => void) | undefined;
 
 function draggedIds(event: DragEvent): string[] {
+    const payload = event.dataTransfer?.getData('application/x-atlas-workbench-frame');
+    if (payload) {
+        try {
+            const ids = payload.startsWith('[') ? JSON.parse(payload) : [payload];
+            if (Array.isArray(ids) && ids.length && ids.every(id => typeof id === 'string')) return ids;
+        } catch { /* Fall back to Creator's drag information. */ }
+    }
     // Creator can clear its shared drag information before the drop event runs.
     const ui = (Editor as unknown as { UI?: { DragArea?: { currentDragInfo?: DragItem | DragItem[] } } }).UI;
     const current = ui?.DragArea?.currentDragInfo;
@@ -187,10 +194,10 @@ export = Editor.Panel.define({
         const unbindDirectory = bindDrop(directoryZone, ({ ids, paths }) =>
             editDirectory(() => Editor.Message.request(EXTENSION, 'set-dropped-export-directory', paths, ids)), report);
         const unbindExport = bindDrop(output, async ({ ids, paths }) => {
-            if (paths.length || ids.length !== 1) throw new Error(t('dropOneFrame'));
+            if (paths.length || !ids.length) throw new Error(t('dropOneFrame'));
             await settingsReady;
             if (editingDirectory) throw new Error(t('busy'));
-            return active && Editor.Message.request(EXTENSION, 'export-panel-frame', ids[0]);
+            return active && Editor.Message.request(EXTENSION, 'export-panel-frame', ids);
         }, report);
         const unbindAppend = bindDrop(append, async ({ ids, paths }) => {
             if (paths.length) {

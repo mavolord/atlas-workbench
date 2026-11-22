@@ -3,6 +3,15 @@ const messages_1 = require("../editor/messages");
 let changeTarget;
 let dispose;
 function draggedIds(event) {
+    const payload = event.dataTransfer?.getData('application/x-atlas-workbench-frame');
+    if (payload) {
+        try {
+            const ids = payload.startsWith('[') ? JSON.parse(payload) : [payload];
+            if (Array.isArray(ids) && ids.length && ids.every(id => typeof id === 'string'))
+                return ids;
+        }
+        catch { /* Fall back to Creator's drag information. */ }
+    }
     // Creator can clear its shared drag information before the drop event runs.
     const ui = Editor.UI;
     const current = ui?.DragArea?.currentDragInfo;
@@ -191,12 +200,12 @@ module.exports = Editor.Panel.define({
         reset.addEventListener('confirm', restoreDefault);
         const unbindDirectory = bindDrop(directoryZone, ({ ids, paths }) => editDirectory(() => Editor.Message.request(messages_1.EXTENSION, 'set-dropped-export-directory', paths, ids)), report);
         const unbindExport = bindDrop(output, async ({ ids, paths }) => {
-            if (paths.length || ids.length !== 1)
+            if (paths.length || !ids.length)
                 throw new Error((0, messages_1.t)('dropOneFrame'));
             await settingsReady;
             if (editingDirectory)
                 throw new Error((0, messages_1.t)('busy'));
-            return active && Editor.Message.request(messages_1.EXTENSION, 'export-panel-frame', ids[0]);
+            return active && Editor.Message.request(messages_1.EXTENSION, 'export-panel-frame', ids);
         }, report);
         const unbindAppend = bindDrop(append, async ({ ids, paths }) => {
             if (paths.length) {

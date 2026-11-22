@@ -99,14 +99,15 @@ export function restoreSprite(sprite: Sprite): Buffer {
     return encodePng(restoreCanvas(sprite));
 }
 
-export function extractSprites(description: Awaited<ReturnType<typeof readDescription>>, png: Buffer, frameName?: string): Sprite[] {
+export function extractSprites(description: Awaited<ReturnType<typeof readDescription>>, png: Buffer, frameName?: string | readonly string[]): Sprite[] {
     const sheet = decodePng(png);
     const { size } = description.atlas.metadata;
     if (size.width !== sheet.width || size.height !== sheet.height) {
         throw new Error('plist 记录的贴图尺寸与 PNG 不一致。');
     }
-    const frames = frameName === undefined ? description.atlas.frames
-        : description.atlas.frames.filter(frame => frameStem(frame.name) === frameName);
+    const names = frameName === undefined ? undefined : new Set(typeof frameName === 'string' ? [frameName] : frameName);
+    const frames = !names ? description.atlas.frames
+        : description.atlas.frames.filter(frame => names.has(frameStem(frame.name)));
     const sprites = frames.map(frame => extractFrame(description, sheet, frame));
     assertUnique(sprites);
     return sprites;

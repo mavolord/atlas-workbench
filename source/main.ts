@@ -51,13 +51,13 @@ export const methods = {
     chooseExportDirectory,
     setDroppedExportDirectory,
     resetExportDirectory,
-    exportPanelFrame(uuid: string) {
+    exportPanelFrame(uuid: string | string[]) {
         return run(async () => exportPanelFrame(uuid, await exportDirectory()));
     },
     addDropped(uuid: string, files: string[]) {
         return run(() => addDropped(uuid, files));
     },
-    splitFrame(uuid: string, folderUuid?: string) {
+    splitFrame(uuid: string | string[], folderUuid?: string) {
         return run(() => splitFrame(uuid, folderUuid));
     },
     openCreate(uuid: string, selection: string[], convert = false) {

@@ -230,64 +230,73 @@ export async function split(uuid: string): Promise<boolean> {
     return true;
 }
 
-export async function readSpriteFrame(uuid: string): Promise<{ path: string; pngPath: string; sprite: Sprite }> {
-    const asset = await query(uuid);
-    if (!isAtlasFrame(asset)) throw new Error('请拖入一张图集子图。');
-    const atlasId = owner(uuid);
-    const path = await target(atlasId);
-    const meta = await getMeta(atlasId);
-    const frame = Object.values(meta.subMetas).find(item => item.uuid === uuid);
-    if (!frame) throw new Error('子图已不存在，请刷新图集后重试。');
-    const old = await readAtlas(path, frame.name);
-    if (old.sprites.length !== 1) throw new Error('子图与 plist 不一致，请刷新图集后重试。');
-    return { path, pngPath: old.pngPath, sprite: old.sprites[0] };
+export async function readSpriteFrames(input: string | string[]) {
+    const ids = [...new Set(typeof input === 'string' ? [input] : input)];
+    if (!ids.length) throw new Error(t('dropOneFrame'));
+    const groups = new Map<string, string[]>();
+    for (const id of ids) {
+        if (!isAtlasFrame(await query(id))) throw new Error(t('dropOneFrame'));
+        const atlas = owner(id);
+        if (!groups.has(atlas)) groups.set(atlas, []);
+        groups.get(atlas)!.push(id);
+    }
+    const result = new Map<string, { path: string; pngPath: string; sprite: Sprite }>();
+    const outputNames = new Set<string>();
+    for (const [atlas, selected] of groups) {
+        const path = await target(atlas);
+        const meta = await getMeta(atlas);
+        const byId = new Map(Object.values(meta.subMetas).map(frame => [frame.uuid, frame.name]));
+        const names = selected.map(id => {
+            const name = byId.get(id);
+            if (!name) throw new Error('子图已不存在，请刷新图集后重试。');
+            const key = nameKey(name);
+            if (outputNames.has(key)) throw new Error(`选中的子图有同名输出：${name}.png`);
+            outputNames.add(key);
+            return name;
+        });
+        const old = await readAtlas(path, names);
+        const sprites = new Map(old.sprites.map(sprite => [frameStem(sprite.name), sprite]));
+        selected.forEach((id, index) => {
+            const sprite = sprites.get(names[index]);
+            if (!sprite) throw new Error('子图与 plist 不一致，请刷新图集后重试。');
+            result.set(id, { path, pngPath: old.pngPath, sprite });
+        });
+    }
+    return ids.map(id => result.get(id)!);
 }
 
-export async function splitFrame(uuid: string, folderUuid?: string): Promise<boolean> {
-    const { path, sprite } = await readSpriteFrame(uuid);
-    let output: string | undefined;
+export async function splitFrame(input: string | string[], folderUuid?: string): Promise<boolean> {
+    let directory = '';
     if (folderUuid) {
         const folder = await query(folderUuid);
         if (!folder.isDirectory) throw new Error('请把子图拖到项目文件夹。');
-        output = await projectAssetPath(folder, true);
+        directory = await projectAssetPath(folder, true);
     }
-    if (!await exportFrames(path, [sprite], output)) return false;
-    if (output) {
-        const pngPath = join(output, `${frameStem(sprite.name)}.png`);
-        Editor.Task.addNotice({
-            title: t('frameExportReady'),
-            message: relative(Editor.Project.path, pngPath),
-            type: 'success',
-            timeout: 3500,
-        });
-    }
-    return true;
+    return exportSelected(input, directory, !!folderUuid);
 }
 
-export async function exportPanelFrame(uuid: string, directory: string): Promise<boolean> {
-    if (!directory) return splitFrame(uuid);
-    const output = await requireExportDirectory(directory);
-    const { pngPath, sprite } = await readSpriteFrame(uuid);
-    const destination = join(output, `${fileName(frameStem(sprite.name))}.png`);
-    if (nameKey(destination) === nameKey(await realpath(pngPath))) {
-        throw new Error(t('dropAtlasTextureConflict'));
+export async function exportPanelFrame(input: string | string[], directory: string): Promise<boolean> {
+    return exportSelected(input, directory && await requireExportDirectory(directory), false);
+}
+
+async function exportSelected(input: string | string[], directory: string, notify: boolean): Promise<boolean> {
+    const frames = await readSpriteFrames(input);
+    const first = frames[0];
+    if (!directory && frames.some(frame => frame.path !== first.path)) {
+        throw new Error(t('dropChooseBatchDirectory'));
     }
-    // Place staging on the destination volume, which can differ from the project volume.
-    if (!await exportSprites([sprite], output, output, names => confirm(t('overwriteExportsTitle'), names.join('\n')))) {
-        return false;
-    }
+    const output = directory || join(dirname(first.path), fileName(frameStem(basename(first.path))));
+    const textures = new Set(await Promise.all([...new Set(frames.map(frame => frame.pngPath))].map(async path => nameKey(await realpath(path)))));
+    const destinations = frames.map(({ sprite }) => join(output, `${fileName(frameStem(sprite.name))}.png`));
+    if (destinations.some(path => textures.has(nameKey(path)))) throw new Error(t('dropAtlasTextureConflict'));
     const local = relative(await realpath(join(Editor.Project.path, 'assets')), output);
-    if (local !== '..' && !local.startsWith(`..${sep}`) && !isAbsolute(local)) await refresh(output);
-    return true;
-}
-
-async function exportFrames(
-    path: string, sprites: readonly Sprite[],
-    output = join(dirname(path), fileName(frameStem(basename(path)))),
-): Promise<boolean> {
-    if (!await exportSprites(sprites, output, await stagingRoot(), names => confirm(t('overwriteExportsTitle'), names.join('\n')))) {
-        return false;
+    const inProject = local !== '..' && !local.startsWith(`..${sep}`) && !isAbsolute(local);
+    if (!await exportSprites(frames.map(frame => frame.sprite), output, inProject ? await stagingRoot() : output,
+        names => confirm(t('overwriteExportsTitle'), names.join('\n')))) return false;
+    if (inProject) await refresh(output);
+    if (notify) {
+        Editor.Task.addNotice({ title: t('frameExportReady'),
+            message: destinations.map(path => relative(Editor.Project.path, path)).join('\n'), type: 'success', timeout: 3500 });
     }
-    await refresh(output);
     return true;
 }

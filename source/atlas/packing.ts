@@ -7,7 +7,7 @@ type Job =
     | { kind: 'split'; path: string }
     | { kind: 'load'; paths: Parameters<typeof loadPngInputs>[0] }
     | { kind: 'add'; plistPath: string; plist: Buffer; paths: readonly string[] }
-    | { kind: 'read'; path: string; frameName?: string }
+    | { kind: 'read'; path: string; frameName?: string | readonly string[] }
     | { kind: 'prepare'; inputs: Parameters<typeof prepareSprite>[] }
     | { kind: 'restore'; sprites: readonly Parameters<typeof restoreSprite>[0][] }
     | { kind: 'pack'; args: Parameters<typeof packSprites> };

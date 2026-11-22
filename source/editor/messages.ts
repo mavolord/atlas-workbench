@@ -17,9 +17,9 @@ declare global {
             'choose-export-directory': { params: []; result: string | null };
             'set-dropped-export-directory': { params: [paths: string[], ids: string[]]; result: string };
             'reset-export-directory': { params: []; result: void };
-            'export-panel-frame': { params: [uuid: string]; result: boolean };
+            'export-panel-frame': { params: [uuid: string | string[]]; result: boolean };
             'add-dropped': { params: [uuid: string, files: string[]]; result: boolean };
-            'split-frame': { params: [uuid: string, folderUuid?: string]; result: boolean };
+            'split-frame': { params: [uuid: string | string[], folderUuid?: string]; result: boolean };
             'open-create': { params: [uuid: string, selection: string[], convert?: boolean]; result: boolean };
             'get-create-request': { params: []; result: CreateRequest | null };
             'create-atlas': { params: [name: string, uuid: string, selection: string[]]; result: boolean };

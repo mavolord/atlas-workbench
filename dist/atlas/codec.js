@@ -87,8 +87,9 @@ function extractSprites(description, png, frameName) {
     if (size.width !== sheet.width || size.height !== sheet.height) {
         throw new Error('plist 记录的贴图尺寸与 PNG 不一致。');
     }
-    const frames = frameName === undefined ? description.atlas.frames
-        : description.atlas.frames.filter(frame => (0, names_1.frameStem)(frame.name) === frameName);
+    const names = frameName === undefined ? undefined : new Set(typeof frameName === 'string' ? [frameName] : frameName);
+    const frames = !names ? description.atlas.frames
+        : description.atlas.frames.filter(frame => names.has((0, names_1.frameStem)(frame.name)));
     const sprites = frames.map(frame => extractFrame(description, sheet, frame));
     assertUnique(sprites);
     return sprites;

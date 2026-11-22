@@ -275,8 +275,15 @@ test('menu operations create, add, split and remove through the editor interface
     await methods.resetExportDirectory();
     assert.equal((await methods.getDragSettings()).directory, '');
 
-    const { stageSpriteDragFile } = require('../dist/editor/drag-file');
-    const dragFile = await stageSpriteDragFile(sub.uuid);
+    const { stageSpriteDragFiles } = require('../dist/editor/drag-file');
+    const second = { ...sub, uuid: 'atlas@source', url: 'db://assets/work.plist/source' };
+    records[second.uuid] = second;
+    const batch = [sub.uuid, second.uuid];
+    assert.equal(await methods.splitFrame(batch, folder.uuid), true, errors.at(-1));
+    assert.deepEqual((await fs.readdir(destination)).sort(), ['extra.png', 'source.png']);
+    const [dragFile, secondFile] = await stageSpriteDragFiles(batch);
+    assert.equal(path.basename(secondFile), 'source.png');
+    matchBitmap(codec.decodePng(await fs.readFile(secondFile)), png);
     assert.equal(path.basename(dragFile), 'extra.png');
     assert.ok(dragFile.startsWith(path.join(dir, 'temp', 'atlas-workbench', 'drag-file-')));
     matchBitmap(codec.decodePng(await fs.readFile(dragFile)), png);
@@ -740,9 +747,20 @@ test('native drops route expanded child rows to their atlas and track the source
         new Element('ui-drag-area.tree'), new Element('div.assets')];
     assert.equal(dispatch('dragstart', child, transfer(), {}, handle), true);
     assert.deepEqual(fileDrags, [['file-drag', child.uuid]]);
+    selected = [child.uuid, next.uuid];
+    dispatch('pointerdown', child, null, { button: 0 }, handle);
+    selected = [child.uuid]; // The row's own press handler collapsed the live selection.
+    dispatch('dragstart', child, transfer(), {}, handle);
+    assert.deepEqual(Array.from(fileDrags[1][1]), [child.uuid, next.uuid]);
+    selected = [child.uuid, next.uuid];
+    const multi = transfer();
+    dispatch('dragstart', child, multi);
+    selected = [];
+    dispatch('drop', folder, multi);
+    assert.deepEqual(Array.from(requests.at(-1)[2]), [child.uuid, next.uuid]);
 });
 
-test('native drop registers and cleans up on both supported Creator versions', () => {
+test('native drop registers and cleans up on both supported Creator versions', async () => {
     const { runInNewContext } = require('node:vm');
     const { EventEmitter } = require('node:events');
     const { enableNativeDrop, installDropListeners } = require('../dist/editor/native-drop');
@@ -753,15 +771,25 @@ test('native drop registers and cleans up on both supported Creator versions', (
             isDestroyed: () => false,
             executeJavaScript: async script => { scripts.push(script); },
         });
-        const electron = { app: new EventEmitter(), ipcMain: new EventEmitter(),
+        let drag;
+        contents.mainFrame = {};
+        contents.startDrag = item => { drag = item; };
+        const files = ['/tmp/a.png', '/tmp/b.png'];
+        const nativeImage = { createFromPath: () => ({ isEmpty: () => false, getSize: () => ({ width: 8, height: 8 }), resize: () => ({}) }) };
+        const electron = { nativeImage, app: new EventEmitter(), ipcMain: new EventEmitter(),
             BrowserWindow: { getAllWindows: () => [{ webContents: contents }] } };
         const stop = runInNewContext(`(${enableNativeDrop.toString()})()`, {
             Editor: { App: { version } }, require: () => electron, process: { platform: 'darwin' },
-            installDropListeners, messages_1: { t: key => key },
+            installDropListeners, messages_1: { t: key => key }, drag_file_1: { stageSpriteDragFiles: async () => files },
         });
         const supported = version !== '3.8.9';
         assert.equal(scripts.length, Number(supported));
         assert.equal(electron.ipcMain.listenerCount('atlas-workbench:start-file-drag'), Number(supported));
+        if (supported) {
+            const [start] = electron.ipcMain.listeners('atlas-workbench:start-file-drag');
+            await start({ sender: contents, senderFrame: contents.mainFrame }, ['atlas@a', 'atlas@b']);
+            assert.deepEqual(drag.files, files);
+        }
         stop();
         assert.equal(electron.ipcMain.listenerCount('atlas-workbench:start-file-drag'), 0);
         assert.equal(contents.listenerCount('did-finish-load'), 0);
