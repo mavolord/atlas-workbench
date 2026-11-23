@@ -30,6 +30,7 @@
 | `i18n/zh.js`、`i18n/en.js` | 用户可见文案 |
 | `test/atlas.test.cjs` | 自动生成图像样本的像素回归、编辑器接口模拟、面板和原生拖放模拟 |
 | `dist/` | Creator 实际加载的编译产物，随源码一同提交 |
+| `scripts/package.cjs` | 为目标平台安装运行依赖、检查 sharp 原生文件，并用 yazl 流式生成发布 ZIP |
 
 图像算法和文件提交保持在 `atlas/`，Creator 的资源、meta 和窗口交互放在 `editor/`。面板通过消息调用主进程。现有 `atlas/` 会用 `process.type` 判断是否需要转发子进程，新增算法应尽量保持可在普通 Node 中调用。
 
@@ -199,6 +200,18 @@ Creator 有时在 drop 执行前清空共享拖拽信息，因此备用面板会
 Creator 会干预原生模块加载。图像任务通过当前 Electron 可执行文件、`ELECTRON_RUN_AS_NODE=1`、清空 execArgv 和 advanced IPC 序列化运行。启动子进程需要允许创建进程；EPERM 要核对运行环境权限。图像任务超时为 120 秒，随后终止子进程。
 
 ## 测试与手动验证
+
+### 发布包
+
+`npm run package` 先编译，再依次生成 darwin-arm64、darwin-x64 和 win32-x64 的 ZIP。用 `npm run package -- win32-x64` 可以只生成一个目标。命令和安装路径见 README 的“打包分享”。
+
+打包使用开发依赖 yazl，通过 Node.js 流式写 ZIP。开发机先执行 `npm ci` 安装完整依赖。发布包使用 `npm ci --omit=dev --include=optional --ignore-scripts --no-bin-links` 安装运行依赖，因此 yazl 和 TypeScript 不进入发布包。
+
+ZIP 内的顶层目录为 `atlas-workbench/`。脚本按目标平台检查 sharp 的 .node 和 libvips 动态库，压缩完成后才发布正式文件。Windows 的 tar.exe 和其他系统的 zip 命令已由 Node.js 实现替代。
+
+修改打包脚本后，实际生成 ZIP、解压检查目录与目标原生库，并在匹配目标平台的运行时加载 sharp 验证。跨平台生成成功只代表对应文件已打包，接收方 Creator 的实际加载仍需在目标系统验证。
+
+### 自动测试
 
 在插件根目录运行以下命令。
 

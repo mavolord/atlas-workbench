@@ -2,6 +2,8 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pipeline } = require('node:stream/promises');
+const { ZipFile } = require('yazl');
 
 const root = path.resolve(__dirname, '..');
 const manifest = require('../package.json');
@@ -9,7 +11,29 @@ const targets = ['darwin-arm64', 'darwin-x64', 'win32-x64'];
 const output = path.join(root, 'release');
 const requested = process.argv.slice(2);
 
-function buildArchive(target) {
+async function zipDirectory(directory, archive) {
+    const zip = new ZipFile();
+    const writing = pipeline(zip.outputStream, fs.createWriteStream(archive));
+    zip.once('error', error => zip.outputStream.destroy(error));
+    function addDirectory(current) {
+        for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+            const file = path.join(current, entry.name);
+            const relative = path.relative(path.dirname(directory), file).split(path.sep).join('/');
+            if (entry.isDirectory()) addDirectory(file);
+            else if (entry.isFile()) zip.addFile(file, relative);
+            else throw new Error(`Unsupported release entry: ${file}`);
+        }
+    }
+    try {
+        addDirectory(directory);
+        zip.end();
+    } catch (error) {
+        zip.outputStream.destroy(error);
+    }
+    await writing;
+}
+
+async function buildArchive(target) {
     const [platform, cpu] = target.split('-');
     const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-workbench-package-'));
     const extension = path.join(stage, manifest.name);
@@ -38,11 +62,7 @@ function buildArchive(target) {
             throw new Error(`Missing libvips for ${target}`);
         }
         for (const name of ['package-lock.json', '.npmrc']) fs.unlinkSync(path.join(extension, name));
-        if (process.platform === 'win32') {
-            execFileSync('tar.exe', ['-a', '-cf', archive, manifest.name], { cwd: stage });
-        } else {
-            execFileSync('zip', ['-q', '-r', archive, manifest.name], { cwd: stage });
-        }
+        await zipDirectory(extension, archive);
         fs.renameSync(archive, path.join(output, archiveName));
         console.log(path.join(output, archiveName));
     } finally {
@@ -51,8 +71,15 @@ function buildArchive(target) {
     }
 }
 
-if (requested.some(target => !targets.includes(target))) {
-    throw new Error(`Supported targets: ${targets.join(', ')}`);
+async function main() {
+    if (requested.some(target => !targets.includes(target))) {
+        throw new Error(`Supported targets: ${targets.join(', ')}`);
+    }
+    fs.mkdirSync(output, { recursive: true });
+    for (const target of new Set(requested.length ? requested : targets)) await buildArchive(target);
 }
-fs.mkdirSync(output, { recursive: true });
-for (const target of new Set(requested.length ? requested : targets)) buildArchive(target);
+
+void main().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});
