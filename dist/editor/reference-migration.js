@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.readReferenceFile = readReferenceFile;
 exports.uuidSpellings = uuidSpellings;
 exports.scanReferenceFiles = scanReferenceFiles;
 exports.findReferences = findReferences;
@@ -12,6 +13,16 @@ const textAsset = /\.(?:anim|atlas|csv|effect|fnt|json|meta|mtl|plist|[cm]?[jt]s
 const uuidLiteral = /["']([0-9a-f-]{36}(?:@[\w-]+)?|[0-9a-f]{2}[A-Za-z0-9+/]{20}(?:@[\w-]+)?|[0-9a-f]{5}[A-Za-z0-9+/]{18}(?:@[\w-]+)?)["']/gi;
 const uuidField = /("__uuid__"\s*:\s*)("(?:\\.|[^"\\])*")/g;
 const atlasField = /("_atlas"\s*:\s*)(\{[^{}]*\})/g;
+/** Read an AssetDB-reported direct user, without enumerating the project. */
+async function readReferenceFile(path, sources, frames) {
+    if (!serialized.test(path))
+        throw new Error(`Creator 检测到无法迁移的子图引用（仅支持 Prefab / Scene）：${path}`);
+    const before = await (0, promises_1.readFile)(path);
+    const references = referencesIn(before.toString('utf8'), sources, frames, path);
+    if (!references.frames.size)
+        throw new Error(`Creator 使用者索引与文件内容不一致，请刷新资源后重试：${path}`);
+    return { path, before, ...references };
+}
 /** Creator stores some UUIDs with a 2- or 5-hex-digit prefix and a base64 tail. */
 function uuidSpellings(uuid) {
     const [id, sub] = uuid.split('@');

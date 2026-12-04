@@ -29,10 +29,10 @@ function droppedPaths(event) {
     const { webUtils } = require('electron');
     return files.map(file => webUtils?.getPathForFile(file) || file.path || '').filter(Boolean);
 }
-function bindDrop(zone, handler, report) {
+function bindDrop(zone, handler, report, queue = false) {
     let pendingIds = [];
     let active = true;
-    let busy = false;
+    let pending = 0;
     function intercept(event) {
         event.preventDefault();
         event.stopPropagation();
@@ -43,8 +43,8 @@ function bindDrop(zone, handler, report) {
         if (ids.length)
             pendingIds = ids;
         if (event.dataTransfer)
-            event.dataTransfer.dropEffect = busy ? 'none' : 'copy';
-        if (!busy)
+            event.dataTransfer.dropEffect = pending && !queue ? 'none' : 'copy';
+        if (!pending || queue)
             zone.classList.add('over');
     }
     function reset() {
@@ -59,21 +59,23 @@ function bindDrop(zone, handler, report) {
         intercept(event);
         const remembered = pendingIds;
         reset();
-        if (busy)
+        if (pending && !queue)
             return;
-        busy = true;
+        if (pending && active)
+            report((0, messages_1.t)('addQueued'));
+        pending++;
         try {
             const ids = draggedIds(event);
             const done = await handler({ ids: ids.length ? ids : remembered, paths: droppedPaths(event) });
             if (active)
-                report(done ? (0, messages_1.t)('dropDone') : '');
+                report(pending > 1 ? (0, messages_1.t)('addQueued') : done ? (0, messages_1.t)('dropDone') : '');
         }
         catch (error) {
             if (active)
                 report(error instanceof Error ? error.message : String(error));
         }
         finally {
-            busy = false;
+            pending--;
         }
     }
     zone.addEventListener('dragenter', over);
@@ -221,7 +223,7 @@ module.exports = Editor.Panel.define({
             if (!await Editor.Message.request(messages_1.EXTENSION, 'set-drag-target', ids[0]))
                 throw new Error((0, messages_1.t)('dropNoAtlas'));
             return true;
-        }, report);
+        }, report, true);
         dispose = () => {
             active = false;
             choose.removeEventListener('confirm', chooseDirectory);

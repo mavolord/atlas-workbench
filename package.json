@@ -29,6 +29,12 @@
     "yazl": "3.3.1"
   },
   "panels": {
+    "rename": {
+      "title": "i18n:atlas-workbench.rename",
+      "type": "dockable",
+      "main": "./dist/panel/rename.js",
+      "size": { "min-width": 330, "min-height": 170 }
+    },
     "drag": {
       "title": "i18n:atlas-workbench.dragTitle",
       "type": "dockable",
@@ -69,6 +75,11 @@
       "split-frame": { "methods": ["splitFrame"] },
       "open-create": { "methods": ["openCreate"] },
       "get-create-request": { "methods": ["getCreateRequest"] },
+      "open-rename": { "methods": ["openRename"] },
+      "get-rename-request": { "methods": ["getRenameRequest"] },
+      "rename-frame": { "methods": ["renameFrame"] },
+      "atlas-workbench:rename-request-changed": { "methods": ["rename.onRenameRequest"] },
+      "atlas-workbench:rename-progress": { "methods": ["rename.onProgress"] },
       "create-atlas": { "methods": ["createAtlas"] },
       "convert-atlas": { "methods": ["convertAtlas"] },
       "convert-to-sprites": { "methods": ["convertToSprites"] },

@@ -15,6 +15,15 @@ export type ScanInput = {
     ownMetas: ReadonlySet<string>; pathLiterals: ReadonlySet<string>; atlas?: string; previous?: ReadonlyMap<string, string>;
 };
 
+/** Read an AssetDB-reported direct user, without enumerating the project. */
+export async function readReferenceFile(path: string, sources: ReadonlyMap<string, string>, frames: ReadonlySet<string>): Promise<ReferenceFile> {
+    if (!serialized.test(path)) throw new Error(`Creator 检测到无法迁移的子图引用（仅支持 Prefab / Scene）：${path}`);
+    const before = await readFile(path);
+    const references = referencesIn(before.toString('utf8'), sources, frames, path);
+    if (!references.frames.size) throw new Error(`Creator 使用者索引与文件内容不一致，请刷新资源后重试：${path}`);
+    return { path, before, ...references };
+}
+
 /** Creator stores some UUIDs with a 2- or 5-hex-digit prefix and a base64 tail. */
 export function uuidSpellings(uuid: string): string[] {
     const [id, sub] = uuid.split('@');

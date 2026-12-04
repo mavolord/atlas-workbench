@@ -607,6 +607,175 @@ test('converting an atlas to PNGs migrates SpriteFrame links and rolls back when
     assert.equal(notices.length, 1);
 });
 
+test('renaming migrates sprite references, retains PNG and other frames, and rolls back failed imports', async t => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'atlas-workbench-rename-')));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    t.after(() => { delete global.Editor; });
+    const assets = path.join(root, 'assets');
+    await fs.mkdir(assets);
+    const plistPath = path.join(assets, 'sheet.plist');
+    const pngPath = path.join(assets, 'sheet.png');
+    const bitmap = new PNG({ width: 3, height: 4 });
+    bitmap.data.fill(255);
+    const sprites = ['original', 'other.png'].map(name => codec.prepareSprite(name, PNG.sync.write(bitmap)));
+    await files.writeAtlas(plistPath, sprites, root);
+    const atlasUuid = 'f2a9a3a3-d62a-429c-83df-8ff424bc75df';
+    const frameUuid = `${atlasUuid}@keep`;
+    // Not reported by AssetDB: must not enumerate/read unrelated project files.
+    const unrelated = path.join(assets, 'unindexed.prefab');
+    const unrelatedBytes = Buffer.from(`invalid JSON "${frameUuid}"`);
+    await fs.writeFile(unrelated, unrelatedBytes);
+    const metaPath = `${plistPath}.meta`;
+    const meta = { uuid: atlasUuid, subMetas: {
+        keep: { uuid: frameUuid, importer: 'sprite-frame', name: 'original', userData: { borderLeft: 1 } },
+        second: { uuid: `${atlasUuid}@other`, importer: 'sprite-frame', name: 'other', userData: {} },
+    } };
+    await fs.writeFile(metaPath, JSON.stringify(meta, null, 2));
+    let regenerate = false;
+    let failDependencies = false;
+    let indexedAnimation = false;
+    let lateUserReported = false;
+    const prefabPath = path.join(assets, 'level.prefab');
+    await fs.writeFile(prefabPath, JSON.stringify([{ __type__: 'cc.Sprite', _spriteFrame: { __uuid__: frameUuid }, _atlas: { __uuid__: atlasUuid } }]));
+    const atlas = { uuid: atlasUuid, file: plistPath, url: 'db://assets/sheet.plist', importer: 'sprite-atlas' };
+    global.Editor = {
+        Project: { path: root },
+        Utils: { UUID: { nameToSubId: name => name } },
+        I18n: { t: key => key },
+        Message: { async request(_pkg, message, id) {
+            if (message === 'query-asset-info') {
+                if (id === atlasUuid) return atlas;
+                if (id === prefabPath || id === 'prefab') return { uuid: 'prefab', file: prefabPath, url: 'db://assets/level.prefab' };
+                if (id === 'animation') return { uuid: id, file: path.join(assets, 'unsupported.anim'), url: 'db://assets/unsupported.anim' };
+                if (id === 'late-user') return { uuid: id, file: path.join(assets, 'late.prefab'), url: 'db://assets/late.prefab' };
+                const latest = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+                const frame = Object.values(latest.subMetas).find(frame => frame.uuid === id);
+                return frame ? { uuid: id, url: `db://assets/sheet.plist/${frame.name}`, importer: 'sprite-frame' } : null;
+            }
+            if (message === 'query-dirty') return false;
+            if (message === 'multi-scene-query') return [];
+            if (message === 'query-asset-users') return (await fs.readFile(prefabPath, 'utf8')).includes(id)
+                ? ['prefab', ...(indexedAnimation ? ['animation'] : []), ...(lateUserReported ? ['late-user'] : [])] : [];
+            if (message === 'query-asset-dependencies') return failDependencies ? [] : [JSON.parse(await fs.readFile(prefabPath, 'utf8'))[0]._spriteFrame.__uuid__];
+            if (message === 'query-asset-meta') return { displayName: '', id: '', name: '', ...JSON.parse(await fs.readFile(metaPath, 'utf8')) };
+            if (message === 'refresh-asset' && id === plistPath) {
+                const next = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+                for (const frame of Object.values(next.subMetas)) {
+                    if (frame.name === 'other') continue;
+                    frame.uuid = `${atlasUuid}@${frame.name === 'original' ? 'keep' : frame.name}`;
+                    if (regenerate && frame.name === 'bad') frame.userData.borderLeft = 99;
+                    if (frame.name === 'late') lateUserReported = true;
+                }
+                await fs.writeFile(metaPath, JSON.stringify(next, null, 2));
+            }
+        } },
+    };
+    const { renameFrame } = require('../dist/editor/rename-frame');
+    const png = await fs.readFile(pngPath);
+    await assert.rejects(renameFrame(frameUuid, 'other.png', 'original'), /同名/);
+    await assert.rejects(renameFrame(frameUuid, '../invalid', 'original'), /文件名/);
+    assert.equal(await renameFrame(frameUuid, 'renamed.png', 'original'), true);
+    assert.ok((await fs.readFile(pngPath)).equals(png));
+    assert.ok((await fs.readFile(unrelated)).equals(unrelatedBytes));
+    const renamedUuid = `${atlasUuid}@renamed`;
+    assert.equal(JSON.parse(await fs.readFile(metaPath, 'utf8')).subMetas.renamed.uuid, renamedUuid);
+    const prefab = JSON.parse(await fs.readFile(prefabPath, 'utf8'))[0];
+    assert.equal(prefab._spriteFrame.__uuid__, renamedUuid);
+    assert.equal(prefab._atlas.__uuid__, atlasUuid);
+    const updated = await files.readAtlas(plistPath);
+    assert.deepEqual(updated.sprites.map(sprite => sprite.name), ['renamed', 'other.png']);
+    await assert.rejects(renameFrame(renamedUuid, 'another', 'original'), /编辑期间/);
+    const before = await fs.readFile(plistPath);
+    const metaBefore = await fs.readFile(metaPath);
+    regenerate = true;
+    await assert.rejects(renameFrame(renamedUuid, 'bad', 'renamed'), /UUID 或设置变化/);
+    assert.ok((await fs.readFile(plistPath)).equals(before));
+    assert.ok((await fs.readFile(metaPath)).equals(metaBefore));
+    const prefabBefore = await fs.readFile(prefabPath);
+    failDependencies = true;
+    await assert.rejects(renameFrame(renamedUuid, 'broken', 'renamed'), /未识别/);
+    assert.ok((await fs.readFile(plistPath)).equals(before));
+    assert.ok((await fs.readFile(prefabPath)).equals(prefabBefore));
+    assert.ok((await fs.readFile(metaPath)).equals(metaBefore));
+    failDependencies = false;
+    await fs.writeFile(path.join(assets, 'unsupported.anim'), JSON.stringify({ frame: renamedUuid }));
+    indexedAnimation = true;
+    await assert.rejects(renameFrame(renamedUuid, 'blocked', 'renamed'), /仅支持 Prefab \/ Scene/);
+    assert.ok((await fs.readFile(plistPath)).equals(before));
+    indexedAnimation = false;
+    // A newly reported user during atlas import must abort before any reference write.
+    await assert.rejects(renameFrame(renamedUuid, 'late', 'renamed'), /无法迁移/);
+    assert.ok((await fs.readFile(plistPath)).equals(before));
+    assert.ok((await fs.readFile(prefabPath)).equals(prefabBefore));
+    assert.ok((await fs.readFile(metaPath)).equals(metaBefore));
+});
+
+test('repeated additions share a request while distinct additions queue and panels can open during imports', async () => {
+    const { runInNewContext } = require('node:vm');
+    const source = await fs.readFile(path.join(__dirname, '../dist/main.js'), 'utf8');
+    const calls = [];
+    const errors = [];
+    const started = [];
+    let resolveFirst;
+    let resolveSlow;
+    let closeError;
+    const firstImport = new Promise(resolve => { resolveFirst = resolve; });
+    const slowImport = new Promise(resolve => { resolveSlow = resolve; });
+    const errorClosed = new Promise(resolve => { closeError = resolve; });
+    const operations = {
+        defaultAtlasName: async () => 'images',
+        addDropped: async (_uuid, paths) => {
+            calls.push(paths[0]);
+            if (paths[0] === 'first.png') return firstImport;
+            if (paths[0] === 'slow.png') return slowImport;
+            if (paths[0] === 'failed.png') throw new Error('failed import');
+            return true;
+        },
+    };
+    const module = { exports: {} };
+    const messages = { t: key => key, CREATE_PANEL: 'atlas-workbench.create' };
+    const Editor = {
+        Panel: { open: async () => true },
+        Message: { broadcast() {} },
+        Dialog: {
+            info: async () => assert.fail('Additions and panel opening must not display busy'),
+            error: async (_title, options) => { errors.push(options.detail); return errorClosed; },
+        },
+    };
+    runInNewContext(source, {
+        exports: module.exports, module, Editor, Error,
+        console: { info: (_prefix, data) => started.push(data), error() {} },
+        require: name => name === './editor/operations' ? operations : name === './editor/messages' ? messages : {},
+    });
+    const { methods } = module.exports;
+    const first = methods.addDropped('atlas', ['first.png']);
+    assert.equal(methods.addDropped('atlas', ['first.png']), first);
+    const second = methods.addDropped('atlas', ['second.png']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, ['first.png']);
+    assert.equal(await methods.openCreate('source', ['source']), true);
+    resolveFirst(true);
+    assert.deepEqual(await Promise.all([first, second]), [true, true]);
+    assert.deepEqual(calls, ['first.png', 'second.png']);
+
+    const failed = methods.addDropped('atlas', ['failed.png']);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(errors, ['failed import']);
+    // The previous error dialog is still open, but resource work has already ended.
+    assert.equal(await methods.addDropped('atlas', ['after-error.png']), true);
+    closeError();
+    assert.equal(await failed, false);
+    assert.equal(calls.at(-1), 'after-error.png');
+    const slow = methods.addDropped('atlas', ['slow.png']);
+    const cancelled = methods.addDropped('atlas', ['cancelled.png']);
+    await new Promise(resolve => setImmediate(resolve));
+    module.exports.unload();
+    resolveSlow(true);
+    assert.equal(await slow, true);
+    assert.equal(await cancelled, false);
+    assert.equal(calls.includes('cancelled.png'), false);
+});
+
 test('create panel fetches the pending selection on ready and submits the name the user entered', async t => {
     const entry = require.resolve('../dist/panel/create');
     t.after(() => { delete require.cache[entry]; delete global.Editor; });
@@ -641,6 +810,41 @@ test('create panel fetches the pending selection on ready and submits the name t
         ['get-create-request'],
         ['create-atlas', 'custom', 'one', ['one', 'two']],
         ['close', 'atlas-workbench.create'],
+    ]);
+    panel.close();
+});
+
+test('rename panel restores its target, keeps typed text on duplicate broadcasts and submits the original identity', async t => {
+    const entry = require.resolve('../dist/panel/rename');
+    t.after(() => { delete require.cache[entry]; delete global.Editor; });
+    const request = { uuid: 'atlas@frame', name: 'original', atlas: '/assets/sheet.plist' };
+    const calls = [];
+    const listeners = new Map();
+    const elements = { name: { value: '' }, target: { textContent: '' }, submit: {
+        toggleAttribute() {}, setAttribute() {},
+        addEventListener: (event, listener) => listeners.set(event, listener),
+    } };
+    global.Editor = {
+        I18n: { t: key => key },
+        Panel: { define: options => options, close: async id => calls.push(['close', id]) },
+        Message: { request: async (_pkg, method, ...args) => {
+            calls.push([method, ...args]);
+            return method === 'get-rename-request' ? request : true;
+        } },
+    };
+    const panel = require(entry);
+    panel.ready.call({ $: elements });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(elements.name.value, 'original');
+    assert.match(elements.target.textContent, /sheet.plist/);
+    elements.name.value = 'custom';
+    panel.methods.onRenameRequest({ ...request });
+    assert.equal(elements.name.value, 'custom');
+    await listeners.get('confirm')();
+    assert.deepEqual(calls, [
+        ['get-rename-request'],
+        ['rename-frame', 'atlas@frame', 'custom', 'original'],
+        ['close', 'atlas-workbench.rename'],
     ]);
     panel.close();
 });

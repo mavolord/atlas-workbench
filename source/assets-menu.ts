@@ -24,5 +24,7 @@ export function onAssetMenu(asset: AssetInfo) {
             click: () => Editor.Message.request(EXTENSION, 'open-create', asset.uuid, selection(), true) },
         { label: label('splitConvert'), visible: editable && isAtlas(asset),
             click: () => Editor.Message.request(EXTENSION, 'convert-to-sprites', asset.uuid) },
+        { label: label('rename'), visible: editable && isAtlasFrame(asset),
+            click: () => Editor.Message.request(EXTENSION, 'open-rename', asset.uuid) },
     ];
 }

@@ -36,18 +36,18 @@ export async function bundleDirectory(root: string, file: string): Promise<strin
     return root;
 }
 
-async function checkEditorScenes(files: ReadonlyMap<string, unknown>): Promise<void> {
+export async function checkEditorScenes(files: ReadonlyMap<string, unknown>): Promise<void> {
     const [dirty, tabs] = await Promise.all([
         Editor.Message.request('scene', 'query-dirty'),
         Editor.Message.request('scene', 'multi-scene-query'),
     ]);
     if (typeof dirty !== 'boolean' || !Array.isArray(tabs)) throw new Error('无法确认 Creator 的场景编辑状态。');
-    if (dirty || tabs.some(tab => tab.dirty)) throw new Error('请先保存正在编辑的场景和 Prefab，再转换图集。');
+    if (dirty || tabs.some(tab => tab.dirty)) throw new Error('请先保存正在编辑的场景和 Prefab，再执行图集操作。');
     const open = tabs.filter(tab => files.has(tab.uuid));
     if (open.length) throw new Error(`请先关闭以下需要迁移的场景或 Prefab：\n${open.map(tab => tab.url || tab.name).join('\n')}`);
 }
 
-async function checkAssetUsers(ids: ReadonlySet<string>, allowed: ReadonlySet<string>, progress: (status: string) => void): Promise<void> {
+export async function checkAssetUsers(ids: ReadonlySet<string>, allowed: ReadonlySet<string>, progress: (status: string) => void): Promise<void> {
     const keys = [...ids];
     for (let offset = 0; offset < keys.length; offset += 6) {
         const batch = keys.slice(offset, offset + 6);

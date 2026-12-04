@@ -4,6 +4,9 @@ export const DRAG_PANEL = `${EXTENSION}.drag`;
 export const DRAG_TARGET_CHANGED = `${EXTENSION}:drag-target-changed`;
 export const CONVERSION_PROGRESS = `${EXTENSION}:conversion-progress`;
 export const CREATE_REQUEST_CHANGED = `${EXTENSION}:create-request-changed`;
+export const RENAME_PANEL = `${EXTENSION}.rename`;
+export const RENAME_REQUEST_CHANGED = `${EXTENSION}:rename-request-changed`;
+export const RENAME_PROGRESS = `${EXTENSION}:rename-progress`;
 
 export type AtlasChoice = { uuid: string; label: string };
 export type CreateRequest = { revision: number; uuid: string; selection: string[]; convert: boolean; defaultName: string };
@@ -27,6 +30,9 @@ declare global {
             'convert-to-sprites': { params: [uuid: string]; result: boolean };
             'add-images': { params: [uuid: string]; result: boolean };
             'remove-images': { params: [uuid: string, selection: string[]]; result: boolean };
+            'open-rename': { params: [uuid: string]; result: boolean };
+            'get-rename-request': { params: []; result: import('./rename-frame').RenameRequest | null };
+            'rename-frame': { params: [uuid: string, name: string, expectedName: string]; result: boolean };
             'split-atlas': { params: [uuid: string]; result: boolean };
         };
     }

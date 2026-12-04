@@ -2,6 +2,8 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.spriteSettings = void 0;
 exports.bundleDirectory = bundleDirectory;
+exports.checkEditorScenes = checkEditorScenes;
+exports.checkAssetUsers = checkAssetUsers;
 exports.migrateAssets = migrateAssets;
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
@@ -30,7 +32,7 @@ async function checkEditorScenes(files) {
     if (typeof dirty !== 'boolean' || !Array.isArray(tabs))
         throw new Error('无法确认 Creator 的场景编辑状态。');
     if (dirty || tabs.some(tab => tab.dirty))
-        throw new Error('请先保存正在编辑的场景和 Prefab，再转换图集。');
+        throw new Error('请先保存正在编辑的场景和 Prefab，再执行图集操作。');
     const open = tabs.filter(tab => files.has(tab.uuid));
     if (open.length)
         throw new Error(`请先关闭以下需要迁移的场景或 Prefab：\n${open.map(tab => tab.url || tab.name).join('\n')}`);
