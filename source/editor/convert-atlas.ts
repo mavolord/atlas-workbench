@@ -1,13 +1,13 @@
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { setImmediate as yieldToEditor } from 'node:timers/promises';
+import { setImmediate as yieldToEditor, setTimeout as delay } from 'node:timers/promises';
 import type { IAssetMeta } from '@cocos/creator-types/editor/packages/asset-db/@types/public';
 import { assertUnique, prepareSprite } from '../atlas/codec';
 import type { Sprite } from '../atlas/codec';
 import { readOptional, writeAtlas } from '../atlas/files';
 import { fileName, frameStem } from '../atlas/names';
 import { inCreator, runImageJob } from '../atlas/packing';
-import { checkImported, getMeta, isAtlasFrame, isImage, owner, projectAssetPath, query, refresh } from './assets';
+import { checkImported, getMeta, isImage, owner, projectAssetPath, query, refresh } from './assets';
 import { t } from './messages';
 import { bundleDirectory, migrateAssets, spriteSettings } from './asset-conversion';
 
@@ -43,6 +43,34 @@ function checkSourceGeometry(source: SourceOnDisk, sprite: Sprite): Source {
     return { ...source, sprite };
 }
 
+/** Creator may publish subMetas before the new atlas is visible in AssetDB.
+ * Read one parent snapshot per attempt. Its subAssets keys are not full UUIDs. */
+async function verifyAtlasFrames(plist: string, atlasId: string, expected: Map<string, string>): Promise<void> {
+    const deadline = performance.now() + 2000;
+    let missing = [...expected];
+    const timeout = () => new Error(`等待 Creator 登记图集子图超时：${basename(plist)}（${atlasId}）\n缺失或类型不符：\n` +
+        missing.map(([id, name]) => `${name}（${id}）`).join('\n'));
+    while (true) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) throw timeout();
+        // Bound a slow IPC request too. Real AssetDB errors must propagate to rollback.
+        let timer: NodeJS.Timeout | undefined;
+        try {
+            const atlas = await Promise.race([
+                Editor.Message.request('asset-db', 'query-asset-info', atlasId),
+                new Promise<never>((_, reject) => { timer = setTimeout(() => reject(timeout()), remaining); }),
+            ]);
+            const registered = new Set(Object.values(atlas?.uuid === atlasId ? atlas.subAssets ?? {} : {})
+                .filter(frame => frame.importer === 'sprite-frame').map(frame => frame.uuid));
+            missing = [...expected].filter(([id]) => !registered.has(id));
+            if (!missing.length) return;
+        } finally {
+            clearTimeout(timer);
+        }
+        await delay(Math.min(200, deadline - performance.now()));
+    }
+}
+
 async function importFrames(plist: string, png: string, sources: Source[]): Promise<Map<string, string>> {
     await refresh(png);
     await refresh(plist);
@@ -75,11 +103,13 @@ async function importFrames(plist: string, png: string, sources: Source[]): Prom
             throw new Error(`Creator 未保留源图的子图设置：${source.path}`);
         }
     }
+    const expected = new Map<string, string>();
     for (const frameId of replacements.values()) {
-        if (owner(frameId) !== meta.uuid || !isAtlasFrame(await query(frameId))) {
-            throw new Error(`Creator 无法解析新图集子图：${frameId}`);
-        }
+        const frame = savedFrames.get(frameId);
+        if (!frame || owner(frameId) !== saved.uuid) throw new Error(`新图集子图归属不符：${basename(plist)}（${frameId}）`);
+        expected.set(frameId, frame.name);
     }
+    await verifyAtlasFrames(plist, saved.uuid, expected);
     return replacements;
 }
 

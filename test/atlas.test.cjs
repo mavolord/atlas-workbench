@@ -375,6 +375,11 @@ test('conversion verifies prefab and scene references before deleting PNGs and r
     let approved = false;
     let failVerification = false;
     let simulateFailedDeletion = false;
+    let registration = 'ready';
+    let parentQueries = 0;
+    let saves = 0;
+    let imports = 0;
+    let childQueries = 0;
     let opened;
     const errors = [];
     let tabs = [];
@@ -395,8 +400,19 @@ test('conversion verifies prefab and scene references before deleting PNGs and r
                     if (known.has(id)) return known.get(id);
                     const old = originals.find(source => id.startsWith(source.asset.uuid));
                     if (old && (simulateFailedDeletion || await files.readOptional(old.asset.file))) return old.asset;
-                    const frame = Object.values(imported?.subMetas ?? {}).find(frame => frame.uuid === id);
-                    return frame ? record(id, plist, 'sprite-frame', `packed.plist/${frame.name}`) : null;
+                    if (id.startsWith(atlasId + '@')) childQueries++;
+                    if (id !== atlasId) return null;
+                    parentQueries++;
+                    if (registration === 'error') throw new Error('AssetDB unavailable');
+                    if (registration === 'delayed' && parentQueries === 1) return null;
+                    const subAssets = Object.fromEntries(Object.values(imported.subMetas).map(frame =>
+                        [frame.uuid.split('@')[1], { uuid: frame.uuid, importer: frame.importer }]));
+                    if (registration === 'delayed' && parentQueries === 2) delete subAssets.a0001;
+                    if (registration === 'invalid') {
+                        subAssets.a0000.uuid = 'another-atlas@a0000';
+                        subAssets.a0001.importer = 'texture';
+                    }
+                    return { ...record(id, plist, 'sprite-atlas'), subAssets };
                 }
                 if (message === 'query-asset-meta') {
                     if (sourcePaths.includes(id)) return JSON.parse(await fs.readFile(`${id}.meta`, 'utf8'));
@@ -417,8 +433,9 @@ test('conversion verifies prefab and scene references before deleting PNGs and r
                     return result;
                 }
                 if (message === 'query-asset-dependencies') return failVerification ? [] : actualDependencies(known.get(id).file);
-                if (message === 'save-asset-meta') { imported = JSON.parse(data); return true; }
+                if (message === 'save-asset-meta') { saves++; imported = JSON.parse(data); return true; }
                 if (message === 'refresh-asset' && id === plist) {
+                    imports++;
                     const atlas = await files.readAtlas(plist);
                     imported = { uuid: atlasId, subMetas: Object.fromEntries(atlas.sprites.map((s, index) => [
                         index, { uuid: `${atlasId}@a000${index}`, name: path.parse(s.name).name, importer: 'sprite-frame', userData: {
@@ -464,6 +481,21 @@ test('conversion verifies prefab and scene references before deleting PNGs and r
     assert.equal(await convert(), false);
     assert.match(errors.pop(), /loader\.ts/);
     await fs.unlink(script);
+    registration = 'error';
+    assert.equal(await convert(), false);
+    assert.match(errors.pop(), /AssetDB unavailable/);
+    assert.equal(parentQueries, 1);
+    await expectUnchanged();
+    registration = 'invalid';
+    parentQueries = saves = imports = 0;
+    assert.equal(await convert(), false);
+    const timeout = errors.pop();
+    assert.match(timeout, /超时.*packed\.plist/);
+    for (const i of [0, 1]) assert.ok(timeout.includes(`item${i}（${atlasId}@a000${i}）`), timeout);
+    assert.ok(parentQueries > 1 && parentQueries <= 11);
+    assert.deepEqual([saves, imports, childQueries], [1, 1, 0]);
+    await expectUnchanged();
+    registration = 'ready';
     failVerification = true;
     assert.equal(await convert(), false);
     assert.match(errors.pop(), /未识别迁移/);
@@ -475,7 +507,10 @@ test('conversion verifies prefab and scene references before deleting PNGs and r
     await expectUnchanged();
     simulateFailedDeletion = false;
 
+    registration = 'delayed';
+    parentQueries = saves = imports = 0;
     assert.equal(await convert(), true, errors.at(-1));
+    assert.deepEqual([parentQueries, saves, imports, childQueries], [3, 1, 1, 0]);
     assert.deepEqual(await actualDependencies(owners[0].file), [`${atlasId}@a0000`, `${atlasId}@a0001`]);
     assert.deepEqual(await actualDependencies(owners[1].file), [`${atlasId}@a0000`, `${atlasId}@a0000`]);
     assert.ok((await fs.readFile(owners[0].file, 'utf8')).endsWith('\r\n'));

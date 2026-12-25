@@ -39,6 +39,36 @@ function checkSourceGeometry(source, sprite) {
     }
     return { ...source, sprite };
 }
+/** Creator may publish subMetas before the new atlas is visible in AssetDB.
+ * Read one parent snapshot per attempt. Its subAssets keys are not full UUIDs. */
+async function verifyAtlasFrames(plist, atlasId, expected) {
+    const deadline = performance.now() + 2000;
+    let missing = [...expected];
+    const timeout = () => new Error(`等待 Creator 登记图集子图超时：${(0, node_path_1.basename)(plist)}（${atlasId}）\n缺失或类型不符：\n` +
+        missing.map(([id, name]) => `${name}（${id}）`).join('\n'));
+    while (true) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0)
+            throw timeout();
+        // Bound a slow IPC request too. Real AssetDB errors must propagate to rollback.
+        let timer;
+        try {
+            const atlas = await Promise.race([
+                Editor.Message.request('asset-db', 'query-asset-info', atlasId),
+                new Promise((_, reject) => { timer = setTimeout(() => reject(timeout()), remaining); }),
+            ]);
+            const registered = new Set(Object.values(atlas?.uuid === atlasId ? atlas.subAssets ?? {} : {})
+                .filter(frame => frame.importer === 'sprite-frame').map(frame => frame.uuid));
+            missing = [...expected].filter(([id]) => !registered.has(id));
+            if (!missing.length)
+                return;
+        }
+        finally {
+            clearTimeout(timer);
+        }
+        await (0, promises_2.setTimeout)(Math.min(200, deadline - performance.now()));
+    }
+}
 async function importFrames(plist, png, sources) {
     await (0, assets_1.refresh)(png);
     await (0, assets_1.refresh)(plist);
@@ -73,11 +103,14 @@ async function importFrames(plist, png, sources) {
             throw new Error(`Creator 未保留源图的子图设置：${source.path}`);
         }
     }
+    const expected = new Map();
     for (const frameId of replacements.values()) {
-        if ((0, assets_1.owner)(frameId) !== meta.uuid || !(0, assets_1.isAtlasFrame)(await (0, assets_1.query)(frameId))) {
-            throw new Error(`Creator 无法解析新图集子图：${frameId}`);
-        }
+        const frame = savedFrames.get(frameId);
+        if (!frame || (0, assets_1.owner)(frameId) !== saved.uuid)
+            throw new Error(`新图集子图归属不符：${(0, node_path_1.basename)(plist)}（${frameId}）`);
+        expected.set(frameId, frame.name);
     }
+    await verifyAtlasFrames(plist, saved.uuid, expected);
     return replacements;
 }
 async function convertAtlas(name, clicked, selection, progress = () => { }) {
